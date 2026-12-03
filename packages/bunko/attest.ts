@@ -23,7 +23,12 @@ export function spdx(name: string, image: PlatformResult, timestamp: number, run
   // Vendored instances collapse by name@version like any other, but every vendored package keeps its origin,
   // instance count and every license its instances declare.
   const vendored = new Map<string, InventoryEntry[]>();
-  for (const item of image.inventory) if (item.origin === "vendored") vendored.set(`${item.name}@${item.version}`, [...vendored.get(`${item.name}@${item.version}`) ?? [], item]);
+  for (const item of image.inventory) if (item.origin === "vendored") {
+    const key = `${item.name}@${item.version}`;
+    let group = vendored.get(key);
+    if (!group) vendored.set(key, group = []);
+    group.push(item);
+  }
   const packages = [...inventory.values()].sort((a, b) => `${a.name}@${a.version}`.localeCompare(`${b.name}@${b.version}`)).map((item) => ({
     SPDXID: `SPDXRef-Package-${sha256(Buffer.from(`${item.name}@${item.version}`)).slice(7)}`,
     ...(evidence || vendored.has(`${item.name}@${item.version}`) ? { sourceInfo: [

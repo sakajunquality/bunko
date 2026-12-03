@@ -286,6 +286,13 @@ test("bun.lock at the root is ignored by the snapshot digest and the image", asy
   expect(report.targets[0]).toMatchObject({ depsSource: "vendored", vendored: { ignoredInputs: ["bun.lock"], undeclaredImports: "not-performed", moduleLocations: "not-performed" } });
   expect(report.unchecked.join("\n")).toContain("undeclared-import and module-location analysis are not performed");
   expect((await checkConfig({ path: source, deep: true })).status).toBe("valid");
+  // Each present install-only input is reported, in JSON and text.
+  await rm(join(source, "bun.lock")); await file(join(source, "bunfig.toml"), "[install]\n");
+  expect((await checkConfig({ path: source })).targets[0]!.vendored!.ignoredInputs).toEqual(["bunfig.toml"]);
+  const text = Bun.spawn([process.execPath, "packages/bunko/cli.ts", "check-config", source, "--format", "text"], { stdout: "pipe", stderr: "pipe" });
+  expect(await new Response(text.stdout).text()).toContain("ignored bunfig.toml");
+  await file(join(source, "bun.lock"), "not a lock {");
+  expect((await checkConfig({ path: source })).targets[0]!.vendored!.ignoredInputs).toEqual(["bun.lock", "bunfig.toml"]);
 });
 
 test("vendored symlink rules reject unsupported links and omit in-root dangling hoist links", async () => {
@@ -453,6 +460,25 @@ test("platform filter follows npm os/cpu/libc semantics and rejects remaining fo
   await file(join(malformed, store, "dep-broken@1.0.0/node_modules/dep-broken/package.json"), "{ not json");
   const { capture: brokenCapture, destination: brokenCopy } = await capture(directory, malformed);
   await expect(vendoredDependencies(brokenCapture, brokenCopy, "app", amd64, "glibc")).rejects.toThrow(`Invalid package.json at a vendored package position: ${store}/dep-broken@1.0.0/node_modules/dep-broken/package.json`);
+
+  // A named package.json inside a prebuild directory does not start a separate addon owner.
+  const prebuildManifest = await fixture(join(directory, "prebuild-manifest"));
+  await pkg(prebuildManifest, `${store}/dep-addon@1.0.0/node_modules/dep-addon`, { name: "dep-addon", version: "1.0.0" }, { "prebuilds/linux-x64/addon.node": elf(62), "prebuilds/linux-arm64/addon.node": elf(183), "prebuilds/linux-arm64/package.json": JSON.stringify({ name: "dep-addon-linux-arm64" }) });
+  const { capture: prebuildCapture, destination: prebuildCopy } = await capture(directory, prebuildManifest);
+  expect((await vendoredDependencies(prebuildCapture, prebuildCopy, "app", amd64, "glibc")).report.omittedAddons).toEqual([{ path: `${store}/dep-addon@1.0.0/node_modules/dep-addon/prebuilds/linux-arm64/addon.node`, reason: "foreign-architecture" }]);
+  // Platform fields of an unnamed manifest at a package position are validated too.
+  const unnamed = await fixture(join(directory, "unnamed"));
+  await pkg(unnamed, "node_modules/dep-unnamed", { cpu: 42 });
+  const { capture: unnamedCapture, destination: unnamedCopy } = await capture(directory, unnamed);
+  await expect(vendoredDependencies(unnamedCapture, unnamedCopy, "app", amd64, "glibc")).rejects.toThrow("Invalid cpu in vendored package node_modules/dep-unnamed/package.json");
+  // Omission matches whole path segments: omitting node_modules/dep-foo keeps node_modules/dep-foobar.
+  const boundary = await fixture(join(directory, "boundary"));
+  await pkg(boundary, "node_modules/dep-foo", { name: "dep-foo", version: "1.0.0", os: ["darwin"] }, { "index.js": "" });
+  await pkg(boundary, "node_modules/dep-foobar", { name: "dep-foobar", version: "1.0.0" }, { "index.js": "" });
+  const { capture: boundaryCapture, destination: boundaryCopy } = await capture(directory, boundary);
+  const bounded = await vendoredDependencies(boundaryCapture, boundaryCopy, "app", amd64, "glibc");
+  expect(bounded.report.omittedPackages.map((item) => item.path)).toEqual(["node_modules/dep-foo"]);
+  expect(bounded.entries.map((entry) => entry.path).filter((path) => path.includes("dep-foo"))).toEqual(["app/node_modules/dep-foobar", "app/node_modules/dep-foobar/index.js", "app/node_modules/dep-foobar/package.json"]);
 
   // An addon link counts for the package owning the link, classified by its target in another package.
   for (const [arch, expected] of [["linux-arm64", "fails"], ["linux-x64", "passes"]] as const) {
@@ -624,6 +650,12 @@ test("vendored configuration rejects unsupported combinations and leaves install
   const workspace = await workspaceFixture(join(directory, "workspace"));
   const { configurationPlan } = await import("../packages/bunko/configuration-plan.ts");
   await expect(configurationPlan({ path: join(workspace.source, "services/api"), depsSource: "vendored", mode: "source" })).rejects.toThrow("depsSource vendored requires a standalone (non-workspace) target");
+  // A workspace member can never be vendored, so a workspace root's defaults reject both keys.
+  const rootManifest = JSON.parse(await readFile(join(workspace.source, "package.json"), "utf8"));
+  for (const defaults of [{ depsSource: "vendored" }, { depsSource: "install" }, { nativeRequired: [] }, { nativeRequired: ["dep-native"] }]) {
+    await writeFile(join(workspace.source, "package.json"), JSON.stringify({ ...rootManifest, bunko: { defaults } }));
+    await expect(configurationPlan({ path: join(workspace.source, "services/api") })).rejects.toThrow(`bunko.defaults.${Object.keys(defaults)[0]} is not supported: depsSource vendored and nativeRequired apply only to standalone (non-workspace) targets`);
+  }
 });
 
 test("CLI accepts --deps-source for build commands and diagnostics only", async () => {
@@ -721,14 +753,22 @@ test("a Git-ignored .next selected through bunko.assets keeps its traced depende
   const source = await fixture(directory, { assets: ["apps/web/.next"] });
   await writeFile(join(source, ".gitignore"), "*.log\n.next\n");
   await file(join(source, "apps/web/.next/BUILD_ID"), "synthetic-build\n");
+  // Dependencies inside the selection follow the vendored capture: .bunkoignore and fixed exclusions omit them instead of failing.
+  await pkg(source, "apps/web/.next/node_modules/dep-traced", { name: "dep-traced", version: "1.0.0" }, { "index.js": "", "ignored.js": "", ".env": "SYNTHETIC=1\n" });
   const manifest = JSON.parse(await readFile(join(source, "package.json"), "utf8"));
   // An install-only patch file excluded by .bunkoignore would be an "Ignored required input" for an installing target.
-  await file(join(source, "patches/dep-alpha.patch"), "synthetic patch\n"); await file(join(source, ".bunkoignore"), "patches\n");
+  await file(join(source, "patches/dep-alpha.patch"), "synthetic patch\n"); await file(join(source, ".bunkoignore"), "patches\napps/web/.next/node_modules/dep-traced/ignored.js\n");
   manifest.patchedDependencies = { "dep-alpha@1.0.0": "patches/dep-alpha.patch", "dep-beta@2.0.0": "patches/missing.patch" }; await writeFile(join(source, "package.json"), JSON.stringify(manifest));
   const result = await build(options(source, base, directory, "image"));
   expect(await run(result, join(directory, "run"))).toBe("alpha+beta beta shared");
   const names = async (kind: string) => (await command(["python3", "-c", "import sys,tarfile\nprint('\\n'.join(tarfile.open(sys.argv[1]).getnames()))", new BlobStore(result.layout!).path(layer(result, kind)!.descriptor.digest)])).split("\n");
   expect(await names("deps")).toContain("app/apps/web/.next/node_modules/dep-beta-0123abcd");
+  expect(await names("deps")).toContain("app/apps/web/.next/node_modules/dep-traced/index.js");
+  expect((await names("deps")).filter((name) => /dep-traced\/(ignored\.js|\.env)$/.test(name))).toEqual([]);
+  // First-party descendants of the selection stay required, so their exclusions still fail.
+  await file(join(source, "apps/web/.next/.env"), "SYNTHETIC=1\n");
+  await expect(build(options(source, base, directory, "first-party-env"))).rejects.toThrow("Excluded required source input: apps/web/.next/.env");
+  await rm(join(source, "apps/web/.next/.env"));
   expect([...await names("app"), ...result.layers.some((item) => item.kind === "assets") ? await names("assets") : []]).toContain("app/apps/web/.next/BUILD_ID");
   // Without the selection the ignored first-party files are dropped, but the walker still finds .next/node_modules.
   const plain = await fixture(join(directory, "plain"));
@@ -753,6 +793,25 @@ test("a Git-ignored .next selected through bunko.assets keeps its traced depende
   // An asset selecting only a traced dependency alias is rejected: the vendored policy already packages it.
   const alias = await fixture(join(directory, "alias"), { assets: ["apps/web/.next/node_modules/dep-beta-0123abcd"] });
   await expect(build(options(alias, base, join(directory, "alias"), "image"))).rejects.toThrow("Asset pattern selects only node_modules paths: apps/web/.next/node_modules/dep-beta-0123abcd");
+});
+
+test("dependencies found below an ignored directory take part in case-collision checks through their ancestors", async () => {
+  const directory = await root();
+  // Paths differing only by case need a case-sensitive filesystem; the default macOS volume is not one.
+  await mkdir(join(directory, "probe/Case"), { recursive: true });
+  if (await lstat(join(directory, "probe/case")).then(() => true, () => false)) return;
+  // Below an ignored .next, `A` and `a` are entered only for node_modules; both become packaged parents.
+  const colliding = await fixture(join(directory, "colliding"));
+  await writeFile(join(colliding, ".gitignore"), "*.log\n.next\n");
+  await pkg(colliding, "apps/web/.next/A/node_modules/dep-upper", { name: "dep-upper", version: "1.0.0" });
+  await pkg(colliding, "apps/web/.next/a/nested/node_modules/dep-lower", { name: "dep-lower", version: "1.0.0" });
+  await expect(capture(directory, colliding)).rejects.toThrow(/Case-colliding source path: apps\/web\/\.next\/a$/);
+  // Ignored first-party directories differing only by case that are never packaged still pass.
+  const unpackaged = await fixture(join(directory, "unpackaged"));
+  await writeFile(join(unpackaged, ".gitignore"), "*.log\n.next\n");
+  await file(join(unpackaged, "apps/web/.next/B/page.js"), "");
+  await file(join(unpackaged, "apps/web/.next/b/page.js"), "");
+  await expect(capture(directory, unpackaged)).resolves.toBeDefined();
 });
 
 test("changing only the ignored root install inputs leaves a clean checkout clean", async () => {

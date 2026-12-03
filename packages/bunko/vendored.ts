@@ -411,20 +411,26 @@ export async function vendoredDependencies(capture: VendoredCapture, root: strin
     let manifest: Record<string, unknown>;
     try { manifest = object(JSON.parse(await readFile(join(root, path), "utf8")), "package.json"); }
     catch (error) { throw new Error(`Invalid package.json at a vendored package position: ${path} (${error instanceof Error ? error.message : "unreadable"})`); }
-    if (typeof manifest.name === "string" && manifest.name) { manifests.set(directory, manifest); fields.set(directory, platformFields(manifest, path)); }
+    // Platform fields are validated for every manifest at a package position; only named ones enter the plan and inventory.
+    const declared = platformFields(manifest, path);
+    if (typeof manifest.name === "string" && manifest.name) { manifests.set(directory, manifest); fields.set(directory, declared); }
   }
-  const omittedPackages: OmittedPackage[] = [];
+  const omittedPackages: OmittedPackage[] = [], omittedRoots = new Set<string>();
+  /** Whether `path` is an omitted root or below one, by exact `/`-delimited ancestor lookup (so `foo` never covers `foobar`). */
+  const within = (path: string) => { for (let index = path.length; index > 0; index = path.lastIndexOf("/", index - 1)) if (omittedRoots.has(path.slice(0, index))) return true; return false; };
   for (const [path, manifest] of [...manifests].sort(([a], [b]) => order(a, b))) {
     const excluded = platformExclusion(fields.get(path)!, platform, libc);
-    if (excluded && !omittedPackages.some((item) => path.startsWith(`${item.path}/`))) omittedPackages.push({ path, name: manifest.name as string, ...(typeof manifest.version === "string" ? { version: manifest.version } : {}), ...excluded, constrained: true });
+    if (excluded && !within(path)) { omittedPackages.push({ path, name: manifest.name as string, ...(typeof manifest.version === "string" ? { version: manifest.version } : {}), ...excluded, constrained: true }); omittedRoots.add(path); }
   }
-  const within = (path: string, roots: Iterable<string>) => { for (const item of roots) if (path === item || path.startsWith(`${item}/`)) return true; return false; };
-  const omittedRoots = omittedPackages.map((item) => item.path);
-  const retained = new Map([...capture.entries].filter(([path]) => dependencyPath(path) && !within(path, omittedRoots)));
+  const retained = new Map([...capture.entries].filter(([path]) => dependencyPath(path) && !within(path)));
   const omittedLinks: OmittedLink[] = [];
-  for (const [path, entry] of retained) if (entry.type === "symlink" && within(entry.target!, omittedRoots)) { retained.delete(path); omittedLinks.push({ path, target: entry.target!, reason: "omitted-package" }); }
+  for (const [path, entry] of retained) if (entry.type === "symlink" && within(entry.target!)) { retained.delete(path); omittedLinks.push({ path, target: entry.target!, reason: "omitted-package" }); }
 
-  const ledger = new AddonLedger(platform, root), native: NativeBinary[] = [], omittedFiles = new Set<string>(), addons = new Map<string, OmittedAddon["reason"] | undefined>();
+  // Addons belong to the enclosing package position, so a named package.json inside a prebuild directory does not start a separate owner.
+  const ledger = new AddonLedger(platform, root, (path) => {
+    for (let parent = posix.dirname(path); parent !== "."; parent = posix.dirname(parent)) if (dependencyPath(parent) && packagePosition(parent)) return parent;
+    return posix.dirname(path);
+  }), native: NativeBinary[] = [], omittedFiles = new Set<string>(), addons = new Map<string, OmittedAddon["reason"] | undefined>();
   for (const [path, entry] of [...retained].sort(([a], [b]) => order(a, b))) {
     if (entry.type !== "file") continue;
     const file = join(root, path), destination = `${prefix}/${path}`;

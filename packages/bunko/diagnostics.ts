@@ -15,7 +15,7 @@ import { assertLockToolchain, dependencyPlan } from "./deps.ts";
 import { selectToolchain } from "./toolchain.ts";
 import type { FileMode } from "../oci/tar.ts";
 import type { Platform } from "../oci/types.ts";
-import { VendoredCapture } from "./vendored.ts";
+import { VendoredCapture, vendoredInstallInputs } from "./vendored.ts";
 
 /** One selected target as reported by check-config and doctor. Rendered by diagnostics-format.ts. */
 export interface DiagnosticTarget {
@@ -89,12 +89,13 @@ export async function checkConfig(options: BuildOptions) {
     // A vendored target reads no lock or npm configuration; a present bun.lock is reported as ignored.
     const vendored = project.depsSource === "vendored";
     const plan = vendored ? { lock: undefined } : await dependencyPlan(project, discovery.directory, false, undefined, false);
-    const lockPresent = vendored && await lstat(join(discovery.directory, "bun.lock")).then(() => true, () => false);
+    // Every root install input a vendored build ignores is reported when present.
+    const ignoredInputs = vendored ? (await Promise.all(vendoredInstallInputs.map(async (name) => await lstat(join(discovery.directory, name)).then(() => name, () => undefined)))).filter((name): name is string => Boolean(name)) : [];
     const assetInputs = await inspectAssetMappings(project.assetMappings, contexts, options.deep);
     const locked = lockedPackageNames(plan.lock), unmatchedAllowances = (project.allowIgnoredScripts ?? []).filter((name) => !locked.has(name));
     projects.push({ inheritedDefaults: project.inheritedDefaults, lockfileVersion: plan.lock?.lockfileVersion as number | undefined, entrypoints: project.entrypoints, defaultEntrypoint: project.defaultEntrypoint, assetMappings: project.assetMappings.map(publicAssetMapping), assetInputs, name: project.name, path: target.path || ".", entrypoint: project.entrypoint, mode: project.mode,
       platforms: project.platforms, dependencyStrategy: project.depsStrategy, depsSource: vendored ? "vendored" : "install",
-      ...(vendored ? { vendored: { nativeRequired: project.nativeRequired ?? [], ignoredInputs: lockPresent ? ["bun.lock"] : [], undeclaredImports: "not-performed" as const, moduleLocations: "not-performed" as const } } : {}), external: project.external, base: project.base ?? (project.runtimeKind === "node" ? nodeBase(project.nodeVersion!, project.runtimeLibc) : undefined), user: project.user, ports: project.ports,
+      ...(vendored ? { vendored: { nativeRequired: project.nativeRequired ?? [], ignoredInputs, undeclaredImports: "not-performed" as const, moduleLocations: "not-performed" as const } } : {}), external: project.external, base: project.base ?? (project.runtimeKind === "node" ? nodeBase(project.nodeVersion!, project.runtimeLibc) : undefined), user: project.user, ports: project.ports,
       ...(project.runtimeKind === "node" ? { runtimeKind: "node" as const, nodeVersion: project.nodeVersion, sourceTypeScript: false as const } : {}), workdir: project.workdir, runtimePath: project.bunPath, runtimeInjection: project.runtimeInject, runtimeLibc: project.runtimeLibc, assets: project.assets,
       runtimeCertificateCount: project.runtimeCAs.length, runtimeSystemCaTrust: project.runtimeSystemCaTrust, explicitAssetsOverrideGitignore: project.mode === "source", assetExcludes: project.assetExcludes, assetMode: project.assetMode, toolchainRequirements: project.toolchainRequirements, runtimeArgumentCount: project.runtimeArgs.length,
       environmentKeys: Object.keys(project.env).sort(), defineKeys: Object.keys(project.build.define).sort(), unmatchedAllowances });

@@ -102,6 +102,12 @@ export async function snapshot(source: string, destination: string, excluded: st
       archivePath(path);
       if (names.has(path.toLowerCase())) throw new Error(`Case-colliding source path: ${path}`);
       names.set(path.toLowerCase(), path);
+      // Ancestors entered only to find node_modules were never recorded; they are packaged as parents of these dependencies.
+      if (hidden && dependency) for (let parent = posix.dirname(path); parent !== "."; parent = posix.dirname(parent)) {
+        const known = names.get(parent.toLowerCase());
+        if (known !== undefined && known !== parent) throw new Error(`Case-colliding source path: ${parent}`);
+        names.set(parent.toLowerCase(), parent);
+      }
     }
     const info = await lstat(current);
     if (path && !dependency && !explicitAssets.has(path) && !(info.isDirectory() && assetParents.has(path)) && await gitIgnored?.(path, info.isDirectory())) {

@@ -32,6 +32,9 @@ export async function requiredInputs(root: string, projects: Project[], excluded
     const excludeAsset = assetExcluder(project.assetExcludes);
     async function asset(path: string) {
       if (filesystemMetadata(path)) return;
+      // Dependencies inside a selected tree (such as .next/node_modules) are captured by the vendored policy,
+      // where .bunkoignore and fixed exclusions omit entries instead of failing a required input.
+      if (project.depsSource === "vendored" && path.split("/").includes("node_modules")) return;
       if (excludeAsset(relative(project.targetPath || ".", path))) {
         if (project.mode === "source" && [...required].some((input) => input === path || input.startsWith(`${path}/`))) throw new Error(`Asset exclusion overlaps a required source input: ${path}`);
         assetExclusions.push(join(root, path)); return;
@@ -39,11 +42,7 @@ export async function requiredInputs(root: string, projects: Project[], excluded
       required.add(path);
       explicitAssets.add(path);
       const info = await lstat(join(root, path));
-      if (info.isSymbolicLink()) {
-        // A selected tree such as .next can contain traced dependency links; the vendored capture validates those.
-        if (project.depsSource === "vendored" && path.split("/").includes("node_modules")) return;
-        throw new Error(`Source symlinks are not supported: ${path}`);
-      }
+      if (info.isSymbolicLink()) throw new Error(`Source symlinks are not supported: ${path}`);
       if (info.isDirectory()) for (const child of await readdir(join(root, path))) await asset(join(path, child));
       else if (!info.isFile()) throw new Error(`Unsupported asset file type: ${path}`);
     }
