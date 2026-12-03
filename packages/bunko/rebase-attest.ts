@@ -3,7 +3,8 @@ import { evidenceComment, packageSourceInfo, readEvidence } from "./sbom-evidenc
 import { canonicalJSON, sha256 } from "../oci/digest.ts";
 import type { Descriptor, Digest, Platform } from "../oci/types.ts";
 import { VERSION } from "./config.ts";
-import { packageLicense } from "./inventory.ts";
+import { declaredLicense } from "./inventory.ts";
+import { vendoredDocumentComment, vendoredOrigin } from "./attest.ts";
 
 const SPDX_ID = "SPDXRef-DOCUMENT";
 const ROOT_ID = "SPDXRef-Image";
@@ -40,7 +41,7 @@ function cleanPackage(value: Record<string, any>, id: string): Record<string, an
   if (typeof value.name !== "string" || typeof value.versionInfo !== "string") throw new Error(`Invalid SPDX package ${id}`);
   const result: Record<string, any> = {
     SPDXID: id, name: value.name, versionInfo: value.versionInfo, downloadLocation: "NOASSERTION",
-    filesAnalyzed: false, licenseConcluded: "NOASSERTION", licenseDeclared: packageLicense(value.licenseDeclared) ?? "NOASSERTION",
+    filesAnalyzed: false, licenseConcluded: "NOASSERTION", licenseDeclared: declaredLicense(value.licenseDeclared) ?? "NOASSERTION",
     copyrightText: "NOASSERTION",
   };
   const purl = Array.isArray(value.externalRefs) ? value.externalRefs.find((ref: any) => ref?.referenceType === "purl" && typeof ref.referenceLocator === "string") : undefined;
@@ -106,7 +107,13 @@ export function rebaseSpdx(input: unknown, original: Descriptor, output: Descrip
   const evidence = annotations.length ? readEvidence(annotations[0].comment, new Set(preserved.map((item) => `${item.name}@${item.versionInfo}`))) : undefined;
   const cleanRoot = { SPDXID: ROOT_ID, name: root.name, versionInfo: output.digest, downloadLocation: "NOASSERTION", filesAnalyzed: false, licenseConcluded: "NOASSERTION", licenseDeclared: "NOASSERTION", copyrightText: "NOASSERTION" };
   const evidencePackages = new Map(evidence?.packages.map((item) => [`${item.name}@${item.version}`, item]));
-  const cleanPackages = preserved.map((item): Record<string, any> => ({ ...cleanPackage(item, item.SPDXID), ...(evidence ? { sourceInfo: packageSourceInfo(evidencePackages.get(`${item.name}@${item.versionInfo}`)) } : {}) })).sort((a, b) => a.SPDXID.localeCompare(b.SPDXID));
+  // A vendored origin statement is carried through exactly as the build wrote it; nothing else in sourceInfo is preserved.
+  const cleanPackages = preserved.map((item): Record<string, any> => {
+    const evidenceInfo = evidence ? packageSourceInfo(evidencePackages.get(`${item.name}@${item.versionInfo}`)) : undefined;
+    const origin = vendoredOrigin(item.sourceInfo, item.licenseDeclared, String(item.SPDXID), evidenceInfo);
+    const info = [...origin ? [origin] : [], ...evidenceInfo !== undefined ? [evidenceInfo] : []];
+    return { ...cleanPackage(item, item.SPDXID), ...(info.length ? { sourceInfo: info.join("; ") } : {}) };
+  }).sort((a, b) => a.SPDXID.localeCompare(b.SPDXID));
   const cleanRuntime = runtime ? cleanPackage(runtime, runtime.SPDXID) : undefined;
   if (cleanRuntime) cleanRuntime.externalRefs = [{ referenceCategory: "PACKAGE-MANAGER", referenceType: "purl", referenceLocator: `pkg:generic/${nodeRuntime ? "node" : "bun"}@${encodeURIComponent(runtime!.versionInfo)}` }];
   if (cleanRuntime && nodeRuntime) cleanRuntime.comment = "Declared Node major preserved from the original SBOM; no runtime version verification was performed";
@@ -114,7 +121,7 @@ export function rebaseSpdx(input: unknown, original: Descriptor, output: Descrip
     spdxVersion: "SPDX-2.3", dataLicense: "CC0-1.0", SPDXID: SPDX_ID, name: `${root.name}-${platform.architecture}`,
     creationInfo: { creators: [`Tool: bunko-${VERSION}`], created: new Date(epoch * 1000).toISOString().replace(".000Z", "Z") },
     ...(evidence ? { annotations: [{ annotationType: "OTHER", annotator: `Tool: bunko-${VERSION}`, annotationDate: new Date(epoch * 1000).toISOString().replace(".000Z", "Z"), comment: evidenceComment(evidence) }] } : {}),
-    comment: "Application package inventories preserved from the original SBOM; no source build or rescan was performed. Base OS packages are represented only by an explicitly linked external document.",
+    comment: (typeof value.comment === "string" && value.comment.startsWith(vendoredDocumentComment) ? vendoredDocumentComment : "") + "Application package inventories preserved from the original SBOM; no source build or rescan was performed. Base OS packages are represented only by an explicitly linked external document.",
     ...(baseInventory ? { externalDocumentRefs: [{ externalDocumentId: "DocumentRef-Base", spdxDocument: baseInventory.namespace, checksum: { algorithm: "SHA256", checksumValue: baseInventory.digest.slice(7) } }] } : {}),
     ...(file ? { files: [file] } : {}), packages: [cleanRoot, ...cleanPackages, ...(cleanRuntime ? [cleanRuntime] : [])],
     relationships: [

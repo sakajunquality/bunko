@@ -125,6 +125,7 @@ Options:
   --kube-dry-run <mode>   apply only: client, server or none
   --deps-artifact <platform=ref>  Prepared dependency OCI artifact; repeat per platform
   --deps-strategy <name>   production (default) or closure
+  --deps-source <name>     install (default) or vendored: package the host-supplied node_modules (source mode)
   --shared-deps           Share the union of selected workspace closures
   --image-label <key=value>       Image config label; repeatable
   --image-annotation <key=value>  OCI manifest/index annotation; repeatable
@@ -252,6 +253,7 @@ export async function main(argv: string[]): Promise<number> {
       push: { type: "boolean", default: true },
       repo: { type: "string" },
       "deps-strategy": { type: "string" },
+      "deps-source": { type: "string" },
       "shared-deps": { type: "boolean" },
       run: { type: "boolean" },
       "requirements-report": { type: "string" },
@@ -390,7 +392,7 @@ export async function main(argv: string[]): Promise<number> {
     if (command === "check-config" || command === "doctor") {
       if (rest.length) throw new Error("Use one project path and repeat --target to select workspace members");
       const format = diagnosticsFormat(values.format, Boolean(process.stdout.isTTY));
-      const options = { path, deep: values.deep, runtimeArgs: values["runtime-arg"], define: parseDefines(values.define), assetContexts: parseAssetContexts(values["asset-context"]), targets: values.target, platform: values.platform, mode: values.mode, moduleLocations: values["module-locations"], depsStrategy: values["deps-strategy"], sharedDeps: values["shared-deps"], bunPath: values["bun-path"], cosignPath: values["cosign-path"] };
+      const options = { path, deep: values.deep, runtimeArgs: values["runtime-arg"], define: parseDefines(values.define), assetContexts: parseAssetContexts(values["asset-context"]), targets: values.target, platform: values.platform, mode: values.mode, moduleLocations: values["module-locations"], depsStrategy: values["deps-strategy"], depsSource: values["deps-source"], sharedDeps: values["shared-deps"], bunPath: values["bun-path"], cosignPath: values["cosign-path"] };
       process.stdout.write(diagnosticsOutput(await (command === "doctor" ? doctor(options) : checkConfig(options)), format)); return 0;
     }
     if (command === "why" || command === "closure-info") {
@@ -525,7 +527,7 @@ export async function main(argv: string[]): Promise<number> {
       externalDepsByTarget: values["deps-map"] ? await dependencyMap(values["deps-map"]) : undefined,
       externalDeps: Object.keys(externalDeps).length ? externalDeps : undefined,
       mode: values.mode, moduleLocations: values["module-locations"], sbom: values.sbom, sbomEvidence: values["sbom-evidence"], provenance: values.provenance, sign: values.sign as "key" | "keyless" | undefined, signIdentityToken: values["sign-identity-token"], sigstoreConfig: values["sigstore-config"], signTlog: values["sign-tlog"], signKey: values["sign-key"], cosignPath: values["cosign-path"],
-      targets: values.target, depsStrategy: values["deps-strategy"], sharedDeps: values["shared-deps"],
+      targets: values.target, depsStrategy: values["deps-strategy"], depsSource: values["deps-source"], sharedDeps: values["shared-deps"],
       push: values.offline && !supplied("push") ? false : values.push, repo: values.repo, bare: values.bare, tags: values.tag, tagConflict,
       tarball: values.tarball, local: values.local,
       kind: values.kind ? values["kind-cluster"] ?? process.env.KIND_CLUSTER_NAME ?? "kind" : undefined,

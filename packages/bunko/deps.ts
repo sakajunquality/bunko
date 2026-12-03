@@ -22,7 +22,8 @@ import type { Toolchain } from "./toolchain.ts";
 
 const dependencyFields = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"] as const;
 export interface DependencyPlan { npmCertificate?: NpmCertificate; installPolicy?: InstallPolicy; manifest: Record<string, unknown>; workspace?: Workspace; workspaceSources?: Record<string, string>; lock?: Record<string, unknown>; npmrc?: string; registry: string; resolution: Record<string, string>; patches: Record<string, string> }
-export interface InventoryEntry { path: string; name: string; version: string; license?: string; ignoredInstallScripts?: string[] }
+/** `origin: "vendored"` marks self-reported package.json metadata from a host-supplied tree that no lockfile verifies. */
+export interface InventoryEntry { path: string; name: string; version: string; license?: string; ignoredInstallScripts?: string[]; origin?: "vendored" }
 export interface NativeBinary { path: string; architecture: string; needed: string[] }
 export interface OmittedAddon { path: string; reason: "foreign-format" | "foreign-architecture" }
 

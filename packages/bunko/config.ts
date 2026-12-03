@@ -53,6 +53,7 @@ export interface BuildOptions {
   signKey?: string;
   cosignPath?: string;
   depsStrategy?: string;
+  depsSource?: string;
   externalDeps?: Record<string, string>;
   externalDepsByTarget?: Record<string, Record<string, string>>;
   sharedDeps?: boolean;
@@ -122,6 +123,10 @@ export interface Project {
   platforms: Platform[];
   external: string[];
   depsStrategy: "production" | "closure";
+  /** Absent for the default install policy; `vendored` packages a host-supplied node_modules tree. */
+  depsSource?: "vendored";
+  /** Package names whose packaged instances must resolve a platform-constrained optional dependency (vendored only). */
+  nativeRequired?: string[];
   base?: string;
   workdir: string;
   bunPath: string;
@@ -260,8 +265,13 @@ export async function loadProject(options: BuildOptions, workspace?: Workspace):
   const manifestText = await readConfigInput(directory, "package.json");
   const manifest = object(parseConfigInput(manifestText, "package.json", JSON.parse), "package.json");
   if (manifest.workspaces !== undefined && !workspace) throw new Error("Workspace root requires target discovery");
-  validateDependencySpecs(manifest, workspace);
-  await readBunfig(directory);
+  // A standalone vendored target resolves no dependency specifier and consumes no install settings, so neither is validated.
+  const requestedSource = options.depsSource ?? (manifest.bunko && typeof manifest.bunko === "object" && !Array.isArray(manifest.bunko) ? (manifest.bunko as Record<string, unknown>).depsSource : undefined);
+  if (requestedSource !== undefined && requestedSource !== "install" && requestedSource !== "vendored") throw new Error("depsSource must be install or vendored");
+  if (requestedSource !== "vendored" || workspace) {
+    validateDependencySpecs(manifest, workspace);
+    await readBunfig(directory);
+  }
   const memberConfig = manifest.bunko === undefined ? {} : object(manifest.bunko, "bunko");
   const config = workspaceDefaults(memberConfig, workspace?.packages[0]?.manifest.bunko, Boolean(workspace && directory === workspace.directory));
   const inherited = inheritedWorkspaceDefaults(memberConfig, workspace?.packages[0]?.manifest.bunko);
@@ -269,12 +279,12 @@ export async function loadProject(options: BuildOptions, workspace?: Workspace):
     ...(options.mode !== undefined ? ["mode"] : []), ...(options.base !== undefined || options.baseLayout !== undefined || process.env.BUNKO_DEFAULT_BASE !== undefined ? ["base"] : []),
     ...(options.platform !== undefined || process.env.BUNKO_DEFAULT_PLATFORMS !== undefined ? ["platforms"] : []), ...(options.imageUser !== undefined ? ["user"] : []),
     ...(options.runtimeKind !== undefined ? ["runtime.kind"] : []), ...(options.runtimeLibc !== undefined ? ["runtime.libc"] : []), ...(options.runtimeArgs !== undefined ? ["runtime.args"] : []), ...(options.runtimeInject !== undefined ? ["runtime.inject"] : []),
-    ...(options.depsStrategy !== undefined ? ["deps.strategy"] : []), ...(options.moduleLocations !== undefined ? ["build.moduleLocations"] : []),
+    ...(options.depsStrategy !== undefined ? ["deps.strategy"] : []), ...(options.depsSource !== undefined ? ["depsSource"] : []), ...(options.moduleLocations !== undefined ? ["build.moduleLocations"] : []),
     ...Object.keys(options.define ?? {}).map((name) => `build.define.${name}`),
     ...Object.keys(options.imageLabels ?? {}).map((name) => `labels.${name}`), ...Object.keys(options.imageAnnotations ?? {}).map((name) => `annotations.${name}`),
   ];
   const inheritedDefaults = inherited.filter((key) => !replaced.includes(key));
-  knownKeys(config, ["toolchain", "entrypoint", "entrypoints", "defaultEntrypoint", "mode", "base", "platforms", "assets", "assetExcludes", "assetMode", "assetMappings", "external", "env", "ports", "user", "workdir", "labels", "annotations", "args", "build", "runtime", "imageName", "enabled", "deps", "sharedDeps", "inheritBaseOciLabels"], "bunko");
+  knownKeys(config, ["toolchain", "entrypoint", "entrypoints", "defaultEntrypoint", "mode", "base", "platforms", "assets", "assetExcludes", "assetMode", "assetMappings", "external", "env", "ports", "user", "workdir", "labels", "annotations", "args", "build", "runtime", "imageName", "enabled", "deps", "sharedDeps", "inheritBaseOciLabels", "depsSource", "nativeRequired"], "bunko");
   if (config.enabled !== undefined && config.enabled !== true) throw new Error("Target is disabled or bunko.enabled is not true");
   const mode = options.mode ?? config.mode ?? "bundle";
   if (mode !== "bundle" && mode !== "compile" && mode !== "source") throw new Error("mode must be bundle, compile or source");
@@ -282,7 +292,19 @@ export async function loadProject(options: BuildOptions, workspace?: Workspace):
   if (mode === "compile" && external.length) throw new Error("Compile mode currently requires bundled JavaScript dependencies; runtime externals are unsupported");
   const production = { ...object(manifest.dependencies ?? {}, "dependencies"), ...object(manifest.optionalDependencies ?? {}, "optionalDependencies"), ...object(manifest.peerDependencies ?? {}, "peerDependencies") };
   for (const name of external) if (!(name in production)) throw new Error(`External ${name} must be a declared production dependency`);
-  if (mode === "source") external = Object.keys(production).sort();
+  const depsSource = options.depsSource ?? config.depsSource ?? "install";
+  if (depsSource !== "install" && depsSource !== "vendored") throw new Error("depsSource must be install or vendored");
+  const vendored = depsSource === "vendored";
+  const nativeRequired = [...new Set(strings(config.nativeRequired, "nativeRequired"))].sort();
+  if (nativeRequired.some((name) => !exactPackageName(name))) throw new Error("nativeRequired requires exact package names");
+  if (config.nativeRequired !== undefined && !vendored) throw new Error("nativeRequired requires depsSource vendored");
+  if (vendored && mode !== "source") throw new Error("depsSource vendored requires mode source");
+  if (vendored && workspace) throw new Error("depsSource vendored requires a standalone (non-workspace) target");
+  if (vendored && (options.externalDeps || options.externalDepsByTarget)) throw new Error("depsSource vendored cannot use prepared dependency artifacts (--deps-artifact or --deps-map)");
+  if (vendored && options.installCache !== undefined) throw new Error("depsSource vendored installs nothing; remove --install-cache");
+  if (vendored && options.supplyChainPolicy === "ci") throw new Error("--supply-chain-policy ci requires lock-verified dependencies; depsSource vendored packages host-supplied dependency bytes");
+  // Vendored dependencies are not resolved from the manifest: they are whatever the supplied tree contains.
+  if (mode === "source") external = vendored ? [] : Object.keys(production).sort();
   const deps = object(config.deps ?? {}, "deps");
   knownKeys(deps, ["strategy", "allowIgnoredScripts", "undeclaredImports", "acknowledgedImports"], "deps");
   const allowIgnoredScripts = [...new Set(strings(deps.allowIgnoredScripts, "deps.allowIgnoredScripts"))].sort();
@@ -294,6 +316,9 @@ export async function loadProject(options: BuildOptions, workspace?: Workspace):
   if (config.sharedDeps !== undefined && typeof config.sharedDeps !== "boolean") throw new Error("sharedDeps must be boolean");
   const depsStrategy = options.depsStrategy ?? deps.strategy ?? (options.sharedDeps ? "closure" : "production");
   if (depsStrategy !== "production" && depsStrategy !== "closure") throw new Error("deps.strategy must be production or closure");
+  if (vendored && (depsStrategy !== "production" || options.sharedDeps || config.sharedDeps)) throw new Error("depsSource vendored requires deps.strategy production without sharedDeps");
+  if (vendored && allowIgnoredScripts.length) throw new Error("depsSource vendored runs and audits no install scripts; remove deps.allowIgnoredScripts");
+  if (vendored && (deps.undeclaredImports !== undefined || deps.acknowledgedImports !== undefined)) throw new Error("depsSource vendored performs no undeclared-import analysis; remove deps.undeclaredImports and deps.acknowledgedImports");
   if (mode === "source" && (depsStrategy !== "production" || options.sharedDeps || config.sharedDeps)) throw new Error("Source mode requires production dependencies without sharedDeps");
   const build = config.build === undefined ? {} : object(config.build, "build");
   if (mode === "source" && (Object.keys(build).length || Object.keys(options.define ?? {}).length)) throw new Error("Source mode does not accept bundler build settings or invocation defines");
@@ -401,6 +426,7 @@ export async function loadProject(options: BuildOptions, workspace?: Workspace):
     runtimeCAs, runtimeSystemCaTrust: runtime.systemCaTrust === true,
     assetExcludes: strings(config.assetExcludes, "assetExcludes").map((pattern) => relativePath(pattern, "asset exclusion")), assetMode: assetMode(config.assetMode),
     inheritedDefaults, runtimeArgs, toolchainRequirements: toolchainRequirements([...workspace ? [workspace.packages[0]!.manifest] : [], manifest], config.toolchain, workspace ? ["package.json", join(relative(workspace.directory, directory), "package.json")] : []),
+    ...(vendored ? { depsSource: "vendored" as const, nativeRequired } : {}),
     mode, moduleLocations, directory, manifestText, workspace, targetPath: workspace ? relative(workspace.directory, directory) : "", name, entrypoint, entrypoints, defaultEntrypoint, platform: selected[0]!, platforms: selected, external, depsStrategy,
     base: options.base ?? process.env.BUNKO_DEFAULT_BASE ?? optionalString(config.base, "base"),
     workdir, dataPath, annotations,

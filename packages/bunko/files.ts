@@ -2,7 +2,7 @@ import { throwIfCancelled } from "../runtime/invocation.ts";
 import { assertNoSourcePrivateKey, gitSourceIgnore } from "./source-policy.ts";
 import { filesystemMetadata, omittedSourceName, sourceIgnore } from "./ignore.ts";
 import { createHash } from "node:crypto";
-import { chmod, copyFile, lstat, mkdir, readdir, readFile, open } from "node:fs/promises";
+import { chmod, copyFile, lstat, mkdir, readdir, readFile, readlink, open } from "node:fs/promises";
 import type { Stats } from "node:fs";
 import { join, posix, relative, resolve } from "node:path";
 import { canonicalJSON, sha256 } from "../oci/digest.ts";
@@ -10,6 +10,7 @@ import { archivePath, type TarEntry } from "../oci/tar.ts";
 import type { Digest } from "../oci/types.ts";
 import type { SyntaxCache } from "./syntax-cache.ts";
 import { rejectMacroSyntax } from "./syntax.ts";
+import { assertNoDependencyPrivateKey, dependencyPath, vendoredInstallInputs, type VendoredCapture } from "./vendored.ts";
 
 export const OUTPUT_DIRECTORY = ".bunko-build";
 
@@ -43,8 +44,12 @@ export async function hashFile(path: string): Promise<Digest> {
   } finally { await file.close(); }
 }
 
-/** inspectOnly applies the same selection and validation without copying or producing a reusable content digest. */
-export async function snapshot(source: string, destination: string, excluded: string[] = [], syntax?: SyntaxCache, strictAssetRoots: string[] = [], required: string[] = [], assetExclusions: string[] = [], sourceMode = false, explicitAssets = new Set<string>(), inspectOnly = false): Promise<Digest> {
+/**
+ * inspectOnly applies the same selection and validation without copying or producing a reusable content digest.
+ * `vendored` switches to the vendored dependency capture: node_modules is kept (gitignore does not apply
+ * below it), links there are recorded and resolved, the root bun.lock and bunfig.toml are not inputs, and the capture is bounded.
+ */
+export async function snapshot(source: string, destination: string, excluded: string[] = [], syntax?: SyntaxCache, strictAssetRoots: string[] = [], required: string[] = [], assetExclusions: string[] = [], sourceMode = false, explicitAssets = new Set<string>(), inspectOnly = false, vendored?: VendoredCapture): Promise<Digest> {
   const ignored = await sourceIgnore(source);
   const gitIgnored = sourceMode ? gitSourceIgnore(source) : undefined;
   const assetParents = new Set<string>();
@@ -52,7 +57,8 @@ export async function snapshot(source: string, destination: string, excluded: st
   const records: { path: string; type: string; digest?: Digest; executable?: boolean }[] = [];
   const names = new Map<string, string>();
   const exclude = excluded.map((p) => resolve(p));
-  async function walk(path: string) {
+  /** `hidden`: inside a Git-ignored first-party directory, where a vendored capture keeps only node_modules segments. */
+  async function walk(path: string, hidden = false) {
     throwIfCancelled();
     const current = join(source, path);
     if (filesystemMetadata(path)) {
@@ -60,6 +66,9 @@ export async function snapshot(source: string, destination: string, excluded: st
       if (input) throw new Error(`Excluded required source input: ${input}`);
       return;
     }
+    // Vendored dependencies never install, so the root install inputs are neither read nor part of the capture:
+    // bunfig.toml may carry registry credentials in its install settings, and nothing validates it in this mode.
+    if (vendored && vendoredInstallInputs.includes(path)) return;
     if (assetExclusions.some((excluded) => current === excluded || current.startsWith(`${excluded}/`))) {
       if (!required.some((input) => input === path || input.startsWith(`${path}/`))) return;
     }
@@ -77,10 +86,16 @@ export async function snapshot(source: string, destination: string, excluded: st
       return;
     }
     const name = path.split("/").at(-1)!;
-    if (omittedSourceName(name)) {
+    const dependency = Boolean(vendored) && dependencyPath(path);
+    if (omittedSourceName(name) && !(vendored && name === "node_modules")) {
       if (strictAsset) throw new Error(`Excluded source name inside bunkodata: ${path}`);
       const input = required.find((item) => item === path || item.startsWith(`${path}/`));
       if (input && (sourceMode || explicitAssets.has(path) || assetParents.has(path))) throw new Error(`Excluded required source input: ${input}; credential and internal output/cache paths cannot be packaged`);
+      return;
+    }
+    // Ignored first-party entries are not packaged, so only directories are entered, looking for node_modules.
+    if (hidden && !dependency) {
+      if ((await lstat(current)).isDirectory()) for (const child of (await readdir(current)).sort()) await walk(`${path}/${child}`, true);
       return;
     }
     if (path) {
@@ -89,30 +104,44 @@ export async function snapshot(source: string, destination: string, excluded: st
       names.set(path.toLowerCase(), path);
     }
     const info = await lstat(current);
-    if (path && !explicitAssets.has(path) && !(info.isDirectory() && assetParents.has(path)) && await gitIgnored?.(path, info.isDirectory())) {
+    if (path && !dependency && !explicitAssets.has(path) && !(info.isDirectory() && assetParents.has(path)) && await gitIgnored?.(path, info.isDirectory())) {
       const input = required.find((item) => item === path || item.startsWith(`${path}/`));
       if (input) throw new Error(`Git-ignored required source input: ${input}`);
       if (strictAssetRoots.some((root) => path === root || path.startsWith(`${root}/`) || root.startsWith(`${path}/`))) throw new Error(`Git-ignored required asset: ${path}`);
+      // Ignored first-party output such as .next can hold a traced node_modules tree; its files stay excluded, its dependencies do not.
+      if (vendored && info.isDirectory()) for (const child of (await readdir(current)).sort()) await walk(`${path}/${child}`, true);
       return;
     }
-    if (info.isSymbolicLink()) throw new Error(`Source symlinks are not supported: ${path}`);
+    if (info.isSymbolicLink()) {
+      if (!dependency) throw new Error(`Source symlinks are not supported${vendored ? " outside node_modules" : ""}: ${path}`);
+      vendored!.add(path, { type: "symlink", link: await readlink(current) });
+      return;
+    }
     if (info.isDirectory()) {
       if (!inspectOnly) await mkdir(join(destination, path), { recursive: true });
       if (path) records.push({ path, type: "directory" });
+      if (path) vendored?.add(path, { type: "directory" });
       for (const child of (await readdir(current)).sort()) await walk(path ? `${path}/${child}` : child);
     } else if (info.isFile()) {
       const copied = inspectOnly ? current : join(destination, path);
+      // The bound is enforced from the lstat size before anything is copied, so one oversized file cannot fill scratch space.
+      vendored?.reserve(info.size);
       if (!inspectOnly) await copyFile(current, copied);
-      if (sourceMode) await assertNoSourcePrivateKey(copied, path);
+      if (vendored && !inspectOnly && (await lstat(copied)).size !== info.size) throw new Error(`Vendored input changed while it was captured: ${path}; do not modify the input tree during a build`);
+      if (sourceMode) await (dependency ? assertNoDependencyPrivateKey : assertNoSourcePrivateKey)(copied, path);
       if (!inspectOnly) await chmod(copied, info.mode & 0o111 ? 0o755 : 0o644);
       // Hashing reads the whole file, which is what copying it costs a build: an input that
       // stats but cannot be read fails an inspection exactly as it fails the copy, and the
       // records an inspection returns then describe the same content as the snapshot's.
-      records.push({ path, type: "file", digest: await hashFile(copied), executable: Boolean(info.mode & 0o111) });
+      const digest = await hashFile(copied);
+      records.push({ path, type: "file", digest, executable: Boolean(info.mode & 0o111) });
+      vendored?.add(path, { type: "file", digest, executable: Boolean(info.mode & 0o111), size: info.size });
     } else throw new Error(`Unsupported source file type: ${path} (${entryKind(info)})`);
   }
   await walk("");
-  return sha256(canonicalJSON(records));
+  if (!vendored) return sha256(canonicalJSON(records));
+  await vendored.resolve(source);
+  return sha256(canonicalJSON({ format: "vendored-snapshot-v1", records: vendored.records() }));
 }
 
 /** `rule` names the configuration rule that selected a path, so an entry that cannot be packaged says which rule reached it. */

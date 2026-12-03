@@ -15,6 +15,7 @@ import { assertLockToolchain, dependencyPlan } from "./deps.ts";
 import { selectToolchain } from "./toolchain.ts";
 import type { FileMode } from "../oci/tar.ts";
 import type { Platform } from "../oci/types.ts";
+import { VendoredCapture } from "./vendored.ts";
 
 /** One selected target as reported by check-config and doctor. Rendered by diagnostics-format.ts. */
 export interface DiagnosticTarget {
@@ -33,6 +34,9 @@ export interface DiagnosticTarget {
   mode: "bundle" | "compile" | "source";
   platforms: Platform[];
   dependencyStrategy: "production" | "closure";
+  depsSource: "install" | "vendored";
+  /** depsSource vendored only: what is ignored and which analyses a build does not perform for the supplied tree. */
+  vendored?: { nativeRequired: string[]; ignoredInputs: string[]; undeclaredImports: "not-performed"; moduleLocations: "not-performed" };
   external: string[];
   base?: string;
   user?: string;
@@ -69,7 +73,8 @@ export async function checkConfig(options: BuildOptions) {
     const nodeTargets = selected.filter((p) => p.runtimeKind === "node");
     const directory = nodeTargets.length ? await mkdtemp(join(tmpdir(), "bunko-node-diagnostics-")) : "";
     try {
-      await snapshot(discovery.directory, directory, [], undefined, selected.filter((project) => project.dataPath).map((project) => join(project.targetPath, "bunkodata")), required, assetExclusions, selected.some((project) => project.mode === "source"), explicitAssets, !directory);
+      await snapshot(discovery.directory, directory, [], undefined, selected.filter((project) => project.dataPath).map((project) => join(project.targetPath, "bunkodata")), required, assetExclusions, selected.some((project) => project.mode === "source"), explicitAssets, !directory,
+        selected.some((project) => project.depsSource === "vendored") ? new VendoredCapture() : undefined);
       for (const project of nodeTargets) await checkNodeApplication(join(directory, project.targetPath), Object.values(project.entrypoints ?? { default: project.entrypoint }), project.mode === "source");
     } finally { if (directory) await rm(directory, { recursive: true, force: true }); }
   }
@@ -81,17 +86,22 @@ export async function checkConfig(options: BuildOptions) {
     // build packages (node_modules, .git, ignored and asset-excluded paths) and failed
     // on the symlinks bun install leaves behind. --deep validates the source tree with
     // the build's own walker below, which is the only place the exclusions are known.
-    const plan = await dependencyPlan(project, discovery.directory, false, undefined, false);
+    // A vendored target reads no lock or npm configuration; a present bun.lock is reported as ignored.
+    const vendored = project.depsSource === "vendored";
+    const plan = vendored ? { lock: undefined } : await dependencyPlan(project, discovery.directory, false, undefined, false);
+    const lockPresent = vendored && await lstat(join(discovery.directory, "bun.lock")).then(() => true, () => false);
     const assetInputs = await inspectAssetMappings(project.assetMappings, contexts, options.deep);
     const locked = lockedPackageNames(plan.lock), unmatchedAllowances = (project.allowIgnoredScripts ?? []).filter((name) => !locked.has(name));
     projects.push({ inheritedDefaults: project.inheritedDefaults, lockfileVersion: plan.lock?.lockfileVersion as number | undefined, entrypoints: project.entrypoints, defaultEntrypoint: project.defaultEntrypoint, assetMappings: project.assetMappings.map(publicAssetMapping), assetInputs, name: project.name, path: target.path || ".", entrypoint: project.entrypoint, mode: project.mode,
-      platforms: project.platforms, dependencyStrategy: project.depsStrategy, external: project.external, base: project.base ?? (project.runtimeKind === "node" ? nodeBase(project.nodeVersion!, project.runtimeLibc) : undefined), user: project.user, ports: project.ports,
+      platforms: project.platforms, dependencyStrategy: project.depsStrategy, depsSource: vendored ? "vendored" : "install",
+      ...(vendored ? { vendored: { nativeRequired: project.nativeRequired ?? [], ignoredInputs: lockPresent ? ["bun.lock"] : [], undeclaredImports: "not-performed" as const, moduleLocations: "not-performed" as const } } : {}), external: project.external, base: project.base ?? (project.runtimeKind === "node" ? nodeBase(project.nodeVersion!, project.runtimeLibc) : undefined), user: project.user, ports: project.ports,
       ...(project.runtimeKind === "node" ? { runtimeKind: "node" as const, nodeVersion: project.nodeVersion, sourceTypeScript: false as const } : {}), workdir: project.workdir, runtimePath: project.bunPath, runtimeInjection: project.runtimeInject, runtimeLibc: project.runtimeLibc, assets: project.assets,
       runtimeCertificateCount: project.runtimeCAs.length, runtimeSystemCaTrust: project.runtimeSystemCaTrust, explicitAssetsOverrideGitignore: project.mode === "source", assetExcludes: project.assetExcludes, assetMode: project.assetMode, toolchainRequirements: project.toolchainRequirements, runtimeArgumentCount: project.runtimeArgs.length,
       environmentKeys: Object.keys(project.env).sort(), defineKeys: Object.keys(project.build.define).sort(), unmatchedAllowances });
   }
   return { schemaVersion: 1, status: "valid", depth: options.deep ? "deep" : "configuration", bunko: VERSION, workspace: Boolean(discovery.workspace), targets: projects,
-    unchecked: [...(options.deep ? ["remote image/URL asset contents (not fetched); future generated outputs"] : ["project asset availability and generated build outputs"]), "asset collisions with bundled output and runtime dependencies", "source syntax, bundling and module-relative runtime file access", "dependency installation and native compatibility", "base image runtime", "registry credentials and connectivity"] };
+    unchecked: [...(options.deep ? ["remote image/URL asset contents (not fetched); future generated outputs"] : ["project asset availability and generated build outputs"]), "asset collisions with bundled output and runtime dependencies", "source syntax, bundling and module-relative runtime file access", "dependency installation and native compatibility",
+      ...(selected.some((project) => project.depsSource === "vendored") ? ["vendored dependencies: undeclared-import and module-location analysis are not performed; package metadata is self-reported and not lock-verified"] : []), "base image runtime", "registry credentials and connectivity"] };
 }
 
 /** Resolved package names in a validated bun.lock; an allowance naming none of them is probably a typo. */

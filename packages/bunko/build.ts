@@ -63,6 +63,7 @@ import { workspaceRuntime, workspaceDirectory } from "./workspace-runtime.ts";
 import { acknowledgedImportSummary, acknowledgedImports, applyAcknowledgements, optionalImportMessage, undeclaredImportLimit, undeclaredImportMessage, undeclaredImportPolicy, unusedAcknowledgementMessage, type UndeclaredImport } from "./undeclared-imports.ts";
 import { assetInputs, cacheKey, cachePolicies, cacheWriter, closurePlanLayout, LayerCache, packFormat, type CacheRecord, type CacheEvent, type CacheExportEvent, type ClosurePlanRecord } from "./cache.ts";
 import { readBaseInspection, writeBaseInspection } from "./base-inspect.ts";
+import { vendoredApplicationFormat, vendoredDependencies, vendoredInstallInputs, vendoredOriginLabel, vendoredPlan, vendoredPolicy, VendoredCapture, type DanglingLink, type VendoredPlatformReport } from "./vendored.ts";
 
 import { mapJobs } from "./concurrency.ts";
 import { SyntaxCache } from "./syntax-cache.ts";
@@ -83,6 +84,8 @@ export interface PlatformResult {
   /** Closure strategy only: the packaged instances with their uncompressed sizes and the versions the closure carries more than once. */
   closure?: { bytes: number; files: number; packages: ClosurePackage[]; duplicates: ClosureDuplicate[] };
   dependencyArtifact?: Digest;
+  /** depsSource vendored only: what the platform filter omitted and what nativeRequired resolved. */
+  vendored?: VendoredPlatformReport;
   platform: Platform; manifest: Descriptor; config: Descriptor; layers: Layer[];
   baseDigest: Digest; inventory: InventoryEntry[]; native: NativeBinary[];
 }
@@ -92,6 +95,9 @@ export interface BuildResult {
   defaultEntrypoint?: string;
   builder?: Awaited<ReturnType<typeof builderIdentity>>;
   mode?: "bundle" | "compile" | "source";
+  /** Present only for host-supplied dependencies, which no lockfile verifies. */
+  depsSource?: "vendored";
+  vendored?: { danglingLinks: DanglingLink[] };
   timings?: { phase: string; platform?: string; status: string; durationMs: number }[];
   syntaxValidation?: { parsed: number; reused: number; bytes: number };
   supplyChain?: { status: "prepared" | "attaching" | "signing" | "complete" };
@@ -223,6 +229,8 @@ interface BuildContext {
   inputPaths?: Set<string>;
   cachePersistence: { disabled?: boolean };
   project: Project; runtimeCertificate?: Awaited<ReturnType<typeof runtimeCA>>; source: string; sourceDigest: Digest; plan: DependencyPlan;
+  /** The frozen vendored capture; present exactly when the target uses depsSource vendored. */
+  vendored?: VendoredCapture;
   toolchain: Toolchain; git: Record<string, string>; multiple: boolean; reports: Set<string>;
   closureProjects: Project[];
   closure: (projects: Project[], platform: Platform, iteration: number, notice: string) => Promise<Awaited<ReturnType<typeof dependencyClosure>>>;
@@ -266,7 +274,8 @@ async function prepareBuild(options: BuildOptions, context: BuildContext): Promi
   if (repo) repository(options.bare ? repo : `${repo}/bunko-validation`);
   const registry = options.registry ?? { credentials: registryCredentials() };
   const cacheDirectory = options.localCache === false ? undefined : await canonicalOutput(options.cacheDir ?? process.env.BUNKO_CACHE_DIR ?? join(process.env.XDG_CACHE_HOME ?? join(homedir(), ".cache"), "bunko", "v1"));
-  const installCache = await installCachePath(options);
+  // A vendored target installs nothing, so the install cache is never resolved for it.
+  const installCache = project.depsSource === "vendored" ? undefined : await installCachePath(options);
   const toolchain = context.toolchain;
   const baseRef = project.base ?? (project.runtimeKind === "node" ? nodeBase(project.nodeVersion!, project.runtimeLibc) : `oven/bun:${toolchain.version}-${project.runtimeLibc === "musl" ? "alpine" : "distroless"}`);
   if (options.reproducible && !options.baseLayout && !/@sha256:[a-f0-9]{64}$/.test(baseRef)) throw new Error("--reproducible requires --base with a sha256 digest, or --base-layout");
@@ -415,10 +424,21 @@ async function prepareBuild(options: BuildOptions, context: BuildContext): Promi
         let depsEntries: Awaited<ReturnType<typeof runtimeEntries>>["entries"] = [];
         let aliases: Awaited<ReturnType<typeof dependencyClosure>>["entries"] = [];
         let dependencyArtifactDigest: Digest | undefined;
+        let vendoredReport: VendoredPlatformReport | undefined;
         const dependencyArtifact = (options.externalDepsByTarget?.[project.directory] ?? options.externalDeps)?.[`${platform.os}/${platform.architecture}`];
         // Imported artifacts have no closure accounting; projected empty closures do.
         let closureSizes: PlatformResult["closure"] = project.depsStrategy === "closure" && !dependencyArtifact ? { bytes: 0, files: 0, packages: [], duplicates: [] } : undefined;
-        if (dependencyArtifact) {
+        if (project.depsSource === "vendored") {
+          // Every check runs on the current capture before the cache lookup; a hit only skips packing.
+          const content = await vendoredDependencies(context.vendored!, snapshotRoot, prefix, platform, project.runtimeLibc, project.nativeRequired);
+          depsEntries = content.entries; inventory = content.inventory; native = content.native; vendoredReport = content.report;
+          noteOmittedAddons(content.report.omittedAddons.length);
+          if (iteration === 1 && !project.nativeRequired?.length && content.report.omittedPackages.length) log(`BUNKO_VENDORED_NATIVE_UNCHECKED: omitted ${content.report.omittedPackages.length} platform-constrained package(s) for ${platform.os}/${platform.architecture}; declare bunko.nativeRequired to check native companion resolution\n`);
+          const key = cacheKey({ kind: "deps", policy: vendoredPolicy, packFormat, epoch: timestamp, destination: project.workdir, platform, libc: project.runtimeLibc, entries: content.identity });
+          const hit = await cache.get(key, "deps", options.verifyDeterministic, { destination: project.workdir, platform });
+          depsLayer = hit?.layer ?? await stage("pack", () => packLayer(store, depsEntries, "deps", timestamp, [prefix]));
+          if (!hit && iteration === 1 && depsLayer) records.push({ schemaVersion: 1, writer: cacheWriter, key, kind: "deps", packFormat, destination: project.workdir, platform, layer: depsLayer, inventory, native });
+        } else if (dependencyArtifact) {
           const content = await importDependencies(dependencyArtifact, platform, project.workdir, plan.lock, join(temporary, `external-${iteration}-${platform.architecture}`), registry, project.targetPath);
           dependencyArtifactDigest = content.artifactDigest;
           noteOmittedAddons(content.omitted.length);
@@ -489,7 +509,10 @@ async function prepareBuild(options: BuildOptions, context: BuildContext): Promi
           }
         }
         if (native.length && !project.base && !options.baseLayout) throw new Error("Native dependencies require an explicit --base or bunko.base containing their shared libraries; the default distroless base may not provide libgcc/libstdc++ (use a suitable Bun slim/custom base)");
-        const appKey = cacheKey({ kind: "app", format: "application-v3", builder: context.builder.digest, packFormat, epoch: timestamp,
+        // A vendored application layer is keyed by first-party inputs only, never by the dependency layer.
+        const appKey = project.depsSource === "vendored" ? cacheKey({ kind: "app", format: vendoredApplicationFormat, builder: context.builder.digest, packFormat, epoch: timestamp, sourceDigest: context.vendored!.applicationDigest(), toolchainExecutable: context.toolchainDigest,
+          entrypoint: project.entrypoint, entrypoints: project.entrypoints, defaultEntrypoint: project.defaultEntrypoint, mode: project.mode, destination: project.workdir, platform, libc: project.runtimeLibc,
+          assets: { patterns: project.assets, excludes: project.assetExcludes, mode: project.assetMode }, ...(project.runtimeKind === "node" ? { runtimeKind: "node", runtimePath: project.bunPath, nodeVersion: project.nodeVersion } : {}) }) : cacheKey({ kind: "app", format: "application-v3", builder: context.builder.digest, packFormat, epoch: timestamp,
           compileRuntime: compileRuntimes[index]?.metadata, compileRuntimeArgs: project.mode === "compile" ? project.runtimeArgs : undefined, sourceDigest: context.inputDigest, toolchainExecutable: context.toolchainDigest, host: { os: process.platform, arch: process.arch }, targetPath: project.targetPath, entrypoint: project.entrypoint, entrypoints: project.entrypoints, defaultEntrypoint: project.defaultEntrypoint, mode: project.mode, build: project.build,
           destination: project.workdir, dependencies: depsLayer?.descriptor.digest, dependencyArtifact: dependencyArtifactDigest,
           aliases: await assetInputs(aliases), ...dependencyInputs(plan, toolchain, platform, base.descriptor.digest, project) });
@@ -507,7 +530,7 @@ async function prepareBuild(options: BuildOptions, context: BuildContext): Promi
         } else {
           // Cached output and a reusable bundle already own their input files.
           // Materialize a writable workspace only for an actual source/bundle job.
-          if (project.mode === "source" || !sharedBundle) await copyTree(snapshotRoot, root);
+          if (project.depsSource !== "vendored" && (project.mode === "source" || !sharedBundle)) await copyTree(snapshotRoot, root);
           const installBuildDeps = (filters?: string[]) => phase(options.progress, "build-deps", () => installDependencies(root, plan, toolchain, undefined, installCache, options.offline, filters), undefined, `${platform.os}/${platform.architecture}`);
           const runBundle = () => stage("bundle", () => bundle({ ...project, platform }, toolchain, join(root, project.targetPath), log, root, context.syntax, compileRuntimes[index]));
           const scoped = !sharedBundle && project.mode !== "source" ? buildDependencyFilters(plan, project.targetPath) : undefined;
@@ -516,7 +539,7 @@ async function prepareBuild(options: BuildOptions, context: BuildContext): Promi
             await installBuildDeps(scoped);
           }
           log(`${project.mode === "source" ? "Packaging source for" : "Bundling"} ${project.entrypoint} for ${platform.os}/${platform.architecture}${iteration > 1 ? " (determinism verification)" : ""}\n`);
-          let built = project.mode === "source" ? await sourceApplication(project, root) : sharedBundle;
+          let built = project.mode === "source" ? await sourceApplication(project, project.depsSource === "vendored" ? snapshotRoot : root) : sharedBundle;
           if (!built) {
             let retry: string | undefined;
             try {
@@ -538,7 +561,7 @@ async function prepareBuild(options: BuildOptions, context: BuildContext): Promi
           cacheable = !context.inputPaths || built.inputs.every((path) => context.inputPaths!.has(path));
           if (!cacheable) log("Application input tracking could not account for all bundled inputs; skipping cache write\n");
           application = built;
-          app = await fileEntries(built.outdir, prefix);
+          app = project.depsSource === "vendored" ? context.vendored!.applicationEntries(snapshotRoot, prefix) : await fileEntries(built.outdir, prefix);
           if (project.mode === "source") {
             const sourcePath = (path: string) => join(prefix, project.targetPath, path.slice(prefix.length + 1));
             const original = new Set(originalAssets.map((entry) => sourcePath(entry.path)));
@@ -584,12 +607,13 @@ async function prepareBuild(options: BuildOptions, context: BuildContext): Promi
           inheritBaseOciLabels: project.inheritBaseOciLabels, annotations: { ...project.annotations, ...baseAnnotations(base.descriptor.digest) }, args: project.entrypoints ? [`${project.workdir}/${application.entry}`, ...project.args] : project.args, workdir: project.mode === "source" ? join(project.workdir, project.targetPath) : project.workdir, user: project.user, env: { ...project.env, ...caEnvironment }, ports: project.ports,
           labels: { ...project.labels, ...git, ...(project.runtimeKind === "node" ? { "org.bunko.runtime.kind": "node", "org.bunko.node.version": project.nodeVersion! } : {}), "org.bunko.version": VERSION, "org.bunko.builder.digest": context.builder.digest, "org.bunko.mode": project.mode, "org.bunko.runtime.libc": project.runtimeLibc,
             "org.bunko.base.digest": base.descriptor.digest, ...(base.indexDigest ? { "org.bunko.base.index.digest": base.indexDigest } : {}),
-            "org.bunko.source.digest": sourceDigest, "org.bunko.bun.version": toolchain.version, "org.bunko.bun.revision": toolchain.revision, "org.bunko.pack.format": packFormat },
+            "org.bunko.source.digest": sourceDigest, "org.bunko.bun.version": toolchain.version, "org.bunko.bun.revision": toolchain.revision, "org.bunko.pack.format": packFormat,
+            ...(project.depsSource === "vendored" ? { [vendoredOriginLabel]: "vendored" } : {}) },
         }, true);
         if (iteration === 1) for (const missing of capabilities.missingFromBase) log(`BUNKO_MISSING_BASE_LIBRARY: base lacks ${missing.name}, required by ${missing.requiredBy}; application libraries and runtime loader compatibility remain unchecked\n`);
         const baseMetadata = baseInventories[index];
         const compileRuntime = compileRuntimes[index] ? (({ path, ...metadata }) => metadata)(compileRuntimes[index]!.metadata) : undefined;
-        result.push({ ...(project.runtimeKind === "node" ? { nodeRuntime: { version: project.nodeVersion!, path: project.bunPath, verified: false as const } } : {}), baseCapabilities: capabilities, runtimeCA: ca?.metadata, compileRuntime, runtime: runtime?.metadata, locations: application.locations, entrypoints: application.entrypoints ? Object.fromEntries(Object.entries(application.entrypoints).map(([name, path]) => [name, `${project.workdir}/${path}`])) : undefined, baseInventory: baseMetadata ? { described: baseMetadata.described, namespace: baseMetadata.document.documentNamespace as string, digest: baseMetadata.payload.digest, artifactDigest: baseMetadata.manifest.digest, reference: baseMetadata.reference! } : undefined, platform, manifest: image.manifest, config: image.config, layers, baseDigest: base.descriptor.digest, inventory, native, bundledInventory: application.inventory, closure: closureSizes, dependencyArtifact: dependencyArtifactDigest });
+        result.push({ ...(project.runtimeKind === "node" ? { nodeRuntime: { version: project.nodeVersion!, path: project.bunPath, verified: false as const } } : {}), baseCapabilities: capabilities, runtimeCA: ca?.metadata, compileRuntime, runtime: runtime?.metadata, locations: application.locations, entrypoints: application.entrypoints ? Object.fromEntries(Object.entries(application.entrypoints).map(([name, path]) => [name, `${project.workdir}/${path}`])) : undefined, baseInventory: baseMetadata ? { described: baseMetadata.described, namespace: baseMetadata.document.documentNamespace as string, digest: baseMetadata.payload.digest, artifactDigest: baseMetadata.manifest.digest, reference: baseMetadata.reference! } : undefined, platform, manifest: image.manifest, config: image.config, layers, baseDigest: base.descriptor.digest, inventory, native, bundledInventory: application.inventory, closure: closureSizes, dependencyArtifact: dependencyArtifactDigest, ...(vendoredReport ? { vendored: vendoredReport } : {}) });
         }, platform);
       }
       return result;
@@ -611,7 +635,8 @@ async function prepareBuild(options: BuildOptions, context: BuildContext): Promi
     const result: BuildResult = {
       ...(context.signing ? { signing: context.signing.metadata } : {}),
       imageRepository: destination ?? `bunko.local/${project.name}`, buildParameters: buildParameters(project),
-      schemaVersion: 2, timings, defaultEntrypoint: project.defaultEntrypoint, mode: project.mode, target: project.name, targetPath: project.targetPath || ".", layout: options.dryRun ? undefined : output, tarball: options.dryRun ? undefined : archive,
+      schemaVersion: 2, timings, defaultEntrypoint: project.defaultEntrypoint, mode: project.mode,
+      ...(project.depsSource === "vendored" ? { depsSource: "vendored" as const, vendored: { danglingLinks: context.vendored!.dangling } } : {}), target: project.name, targetPath: project.targetPath || ".", layout: options.dryRun ? undefined : output, tarball: options.dryRun ? undefined : archive,
       platform: project.platforms.map((p) => `${p.os}/${p.architecture}`).join(","), root, manifest: first.manifest, config: first.config,
       sourceDigest, runtimeCA: context.runtimeCertificate?.metadata, ...(assetMaterials.length ? { assetMaterials } : {}), baseDigest: first.baseDigest, baseRuntimeVerified: false, toolchain: { version: toolchain.version, revision: toolchain.revision, digest: context.toolchainDigest }, builder: context.builder,
       layers: first.layers, images, cache: cache.events, cacheExports: cache.exports, verifiedDeterministic: Boolean(options.verifyDeterministic), dryRun: Boolean(options.dryRun),
@@ -725,12 +750,15 @@ export async function prepareTargets(options: BuildOptions, single = false, sour
   for (const path of [archive, report].filter((p): p is string => Boolean(p))) if (output && (path === output || path.startsWith(`${output}/`))) throw new Error("Tarball and report must be outside the OCI layout");
   if (archive && archive === report) throw new Error("Tarball and report must have different paths");
   const cacheDirectory = options.localCache === false ? undefined : await canonicalOutput(options.cacheDir ?? process.env.BUNKO_CACHE_DIR ?? join(process.env.XDG_CACHE_HOME ?? join(homedir(), ".cache"), "bunko", "v1"));
-  const installCache = await installCachePath(options);
+  // Vendored dependencies install nothing: the install cache, npm certificate configuration and
+  // install network trust inputs are neither resolved nor excluded, so they cannot affect or fail the build.
+  const vendored = projects.some((project) => project.depsSource === "vendored") ? new VendoredCapture() : undefined;
+  const installCache = vendored ? undefined : await installCachePath(options);
   const assetCache = options.localCache === false ? undefined : await assetCachePath(options.assetCache);
   const signingFile = options.signKey && !/^[a-z][a-z0-9+.-]*:\/\//i.test(options.signKey) ? await canonicalOutput(options.signKey) : undefined;
   const runtimeCertificates = new Map(await Promise.all(projects.map(async (project) => [project.directory, await runtimeCA(project)] as const)));
-  const installCertificate = await npmCertificate(discovered.directory);
-  const network = installNetworkEnvironment();
+  const installCertificate = vendored ? undefined : await npmCertificate(discovered.directory);
+  const network = vendored ? {} : installNetworkEnvironment();
   const runtimeCAInputs = new Set([...runtimeCertificates.values()].flatMap((value) => value?.files ?? []));
   for (const path of explicitCachePaths) {
     if (cacheDirectory && cacheDirectory !== path && (path.startsWith(`${cacheDirectory}/`) || cacheDirectory.startsWith(`${path}/`))) throw new Error("Explicit cache paths must not contain or be inside the managed cache");
@@ -774,7 +802,8 @@ export async function prepareTargets(options: BuildOptions, single = false, sour
     const required = await requiredInputs(discovered.directory, projects, exclusions.filter((path) => path !== report), assetExclusions, explicitAssets);
     try { await assertReportNotInput(report, required.map((path) => join(discovered.directory, path))); }
     catch (error) { reportSafe = false; throw error; }
-    const sourceDigest = await phase(options.progress, "snapshot", async () => snapshot(discovered.directory, source, exclusions, syntax, projects.filter((project) => project.dataPath).map((project) => join(project.targetPath, "bunkodata")), required, assetExclusions, projects.some((project) => project.mode === "source"), explicitAssets));
+    const sourceDigest = await phase(options.progress, "snapshot", async () => snapshot(discovered.directory, source, exclusions, syntax, projects.filter((project) => project.dataPath).map((project) => join(project.targetPath, "bunkodata")), required, assetExclusions, projects.some((project) => project.mode === "source"), explicitAssets, false, vendored));
+    if (vendored?.dangling.length) options.log?.(`Omitted ${vendored.dangling.length} dangling dependency link(s) inside node_modules (see report)\n`);
     for (const pkg of discovered.workspace?.packages ?? discovered.targets) {
       if (await readFile(join(source, pkg.path, "package.json"), "utf8") !== pkg.text) throw new Error("package.json changed while creating the snapshot; retry the build");
     }
@@ -804,12 +833,13 @@ export async function prepareTargets(options: BuildOptions, single = false, sour
       }
       mapped.set(project.directory, staged);
     }
-    const plan = await dependencyPlan(projects[0]!, source, true, installCertificate), toolchain = await selectToolchain(options.bunPath);
+    const plan = vendored ? vendoredPlan(projects[0]!) : await dependencyPlan(projects[0]!, source, true, installCertificate), toolchain = await selectToolchain(options.bunPath);
     for (const host of new Set(Object.values(plan.resolution).map((value) => new URL(value).host))) if (host !== "registry.npmjs.org") options.log?.(`Using configured npm registry host ${host}\n`);
     assertLockToolchain(plan, toolchain);
     for (const project of projects) assertToolchain(project.toolchainRequirements, toolchain);
     const toolchainDigest = await hashFile(toolchain.path), builder = await builderIdentity();
-    const git = options.gitMetadata === false ? {} : await gitLabels(discovered.directory, options.log);
+    // A vendored build reads neither the root lock nor bunfig.toml, so changing them alone does not make its source dirty.
+    const git = options.gitMetadata === false ? {} : await gitLabels(discovered.directory, options.log, undefined, vendored ? vendoredInstallInputs : []);
     const closures = new Map<string, Promise<Awaited<ReturnType<typeof dependencyClosure>>>>();
     const closureNotices = new Set<string>();
     const closure: BuildContext["closure"] = (selected, platform, iteration, notice) => {
@@ -831,7 +861,7 @@ export async function prepareTargets(options: BuildOptions, single = false, sour
     const runtime = runtimePreparation(temporary, toolchain, { cache: options.localCache === false ? false : options.runtimeCache, offline: options.offline, log: options.log });
     const ordered = await mapJobs(projects, jobs, async (project) => {
       const input = await targetInputs(source, project, sourceDigest);
-      const item = await phase(options.progress, "prepare", () => prepareBuild({ ...options, registry }, { baseBlob, runtime, signing, runtimeCertificate: runtimeCertificates.get(project.directory), mappedAssets: mapped.get(project.directory)!, syntax, builder, inputDigest: input.digest, inputPaths: input.paths, toolchainDigest, cachePersistence, project, source, sourceDigest, plan, toolchain, git, multiple, reports, sources, closure, closureNotices, closureProjects: sharedDeps ? projects : [project] }), project.name, undefined, project.directory);
+      const item = await phase(options.progress, "prepare", () => prepareBuild({ ...options, registry }, { baseBlob, runtime, signing, runtimeCertificate: runtimeCertificates.get(project.directory), mappedAssets: mapped.get(project.directory)!, syntax, vendored, builder, inputDigest: input.digest, inputPaths: input.paths, toolchainDigest, cachePersistence, project, source, sourceDigest, plan, toolchain, git, multiple, reports, sources, closure, closureNotices, closureProjects: sharedDeps ? projects : [project] }), project.name, undefined, project.directory);
       prepared.push(item); return item;
     }, { cancelOnFailure: true });
     prepared.splice(0, prepared.length, ...ordered);
