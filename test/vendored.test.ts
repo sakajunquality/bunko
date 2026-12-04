@@ -836,3 +836,20 @@ test("Node runtime rejects reachable Bun-only APIs in vendored dependencies", as
   await writeFile(join(source, store, "dep-beta@2.0.0/node_modules/dep-beta/index.js"), "module.exports = Bun.version;");
   await expect(build(options(source, base.directory, directory, "bun-only"))).rejects.toThrow("Bun-only runtime API in app/node_modules/.pnpm/dep-beta@2.0.0/node_modules/dep-beta/index.js");
 });
+
+test("Node runtime parses reachable extensionless CommonJS files and leaves reachable assets unparsed", async () => {
+  const directory = await root(), source = await fixture(directory, { runtime: { kind: "node", node: "24", nodePath: "/usr/local/bin/node" } });
+  const bytes = rebaseRuntime(amd64); bytes.fill(0, 800);
+  const base = await rebaseBase(join(directory, "base"), undefined, {}, [{ path: "usr/local/bin/node", type: "file", content: bytes, executable: true }]);
+  const beta = join(source, store, "dep-beta@2.0.0/node_modules/dep-beta"), cli = join(source, "apps/web/lib/cli");
+  await pkg(source, `${store}/dep-beta@2.0.0/node_modules/dep-beta`, { name: "dep-beta", version: "2.0.0", license: "Apache-2.0", main: "lib/main" }, { "lib/main": 'module.exports = "beta";\n' });
+  await file(cli, '#!/usr/bin/env node\nmodule.exports = require("node:path").basename("/cli-ok");\n');
+  // Invalid as JavaScript: parsing it would fail the build.
+  await file(join(source, "apps/web/logo.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52]));
+  await writeFile(join(source, "apps/web/server.js"), 'const alpha = require("dep-alpha"); const cli = require("./lib/cli"); const logo = require("./logo.png"); console.log(alpha, cli, logo);\n');
+  await build(options(source, base.directory, directory, "ok"));
+  await writeFile(cli, '#!/usr/bin/env node\nmodule.exports = Bun.file("/cli").size;\n');
+  await expect(build(options(source, base.directory, directory, "cli"))).rejects.toThrow("Bun-only runtime API in app/apps/web/lib/cli");
+  await writeFile(cli, 'module.exports = "cli";\n'); await writeFile(join(beta, "lib/main"), 'module.exports = Bun.file("/main").size;\n');
+  await expect(build(options(source, base.directory, directory, "main"))).rejects.toThrow("Bun-only runtime API in app/node_modules/.pnpm/dep-beta@2.0.0/node_modules/dep-beta/lib/main");
+});

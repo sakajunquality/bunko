@@ -273,6 +273,25 @@ test.each(["bundle", "source"] as const)("unused dependency adapters do not bloc
   }
 });
 
+test("Node install mode parses reachable extensionless dependency files from cold and warm layer caches", async () => {
+  const f = await fixture(); const { dependencyFixture } = await import("./dependency-fixture.ts"), { runImage } = await import("./run-image.ts");
+  const deps = await dependencyFixture(join(f.root, "deps"), true), path = join(deps.source, "package.json"), pkg = join(deps.cache, "fixture-msg@1.0.0@@@1");
+  const manifest = JSON.parse(await readFile(path, "utf8")); manifest.bunko.runtime = { kind: "node", node: "24", nodePath: "/usr/local/bin/node" }; await writeFile(path, JSON.stringify(manifest));
+  await writeFile(join(pkg, "package.json"), JSON.stringify({ name: "fixture-msg", version: "1.0.0", main: "lib/main" })); await mkdir(join(pkg, "lib"));
+  await writeFile(join(pkg, "lib/main"), 'module.exports = "fixture-msg works";\n'); await writeFile(join(pkg, "lib/bun-only"), 'module.exports = Bun.file("/data").size;\n');
+  const options = { path: deps.source, baseLayout: f.base.directory, installCache: deps.cache, cacheDir: join(f.root, "cache"), gitMetadata: false };
+  for (const label of ["cold", "warm"]) {
+    const result = await build({ ...options, output: join(f.root, label) });
+    expect(result.cache.find((event) => event.kind === "deps")?.status).toBe(label === "cold" ? "miss" : "local");
+    expect(await runImage(result, join(f.root, `run-${label}`))).toBe("fixture-msg works");
+  }
+  // The dependency layer is a warm cache hit; only the application now reaches the extensionless Bun-only file.
+  await writeFile(join(deps.source, "src/server.ts"), 'import value from "fixture-msg/lib/bun-only"; console.log(value);\n');
+  await expect(build({ ...options, output: join(f.root, "warm-bun-only") })).rejects.toThrow("Bun-only runtime API in app/node_modules/.bun/fixture-msg@1.0.0/node_modules/fixture-msg/lib/bun-only");
+  await writeFile(join(deps.source, "src/server.ts"), 'import message from "fixture-msg"; console.log(message);\n'); await writeFile(join(pkg, "lib/main"), 'module.exports = Bun.file("/data").size;\n');
+  await expect(build({ ...options, cacheDir: join(f.root, "cold-cache"), output: join(f.root, "cold-bun-only") })).rejects.toThrow("Bun-only runtime API in app/node_modules/.bun/fixture-msg@1.0.0/node_modules/fixture-msg/lib/main");
+});
+
 test("Node guard treats JSX component names and member objects as runtime references", () => {
   for (const code of ["const x = <Bun />", "const x = <Bun.file />", "const x = <globalThis.Bun />"]) expect(() => rejectBunRuntime(code, "component.tsx")).toThrow("Bun-only runtime API");
   for (const code of ["function render(Bun) { return <Bun.file /> }", "const x = <Component Bun='attribute' />", "const x = <Components.Bun />"]) expect(() => rejectBunRuntime(code, "component.tsx")).not.toThrow();
