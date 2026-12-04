@@ -1,3 +1,13 @@
+# v0.12.10
+
+With `runtime.kind: "node"`, the static guard now parses reachable files that have no extension or end in a dot, such as a `bin` script, `require("./lib/cli")` or a package `main` of `lib/main`, as JavaScript, because Node's CommonJS loader runs them as such. Before, such files were resolved but never scanned, so Bun API use in them passed the guard; a build that relied on that now fails with the guard's usual diagnostic. Their bytes are read from the packaged layer only when the resolver reaches them, and a reachable extensionless file larger than 64 MiB fails. A hardlink is classified by its own name and a symlink by its resolved target. Reachable files with any other non-JavaScript extension are still resolved but not parsed. See [Node runtime](NODE_RUNTIME.md#compatibility-boundaries).
+
+The build Action adds `deps-strategy` (`production` or `closure`) and `deps-source` (`install` or `vendored`) inputs, mapped to `--deps-strategy` and `--deps-source`. Other values fail the step before the CLI runs, and an empty value leaves package configuration authoritative. `deps-source` requires an installed CLI that advertises `--deps-source` (0.12.8 or later). The inputs exist in the build Action from this release's tag onward; earlier Action revisions do not recognize them. See [building in CI](CI.md).
+
+A new `test:vendored-native` smoke runner, also run by CI on native amd64 and arm64 runners, builds a lockfile-frozen pnpm install of sharp in vendored mode and resizes an image in each resulting container.
+
+Host Bun support remains `>=1.3.13 <1.4 || >=1.4.2 <1.5`; this patch introduces no new persisted format or cache identity and changes no bundled dependency. The OCI audit's hardlink identity, runnable artifactType classification, optional document mediaType and nested manifest idle-timeout findings remain open.
+
 # v0.12.9
 
 Builds no longer log `BUNKO_MISSING_BASE_LIBRARY` for a shared library that the image's own layers supply through the requiring file's `DT_RUNPATH`/`DT_RPATH`. Native packages such as sharp ship their companion library in a sibling package and load it with `$ORIGIN`; such a requirement is now reported as `provided-by-application` with `resolvedPath`. Ambiguous or over-limit RUNPATH metadata is not consulted and keeps the warning; this advisory never fails a build. Malformed ELF bounds are checked more strictly. The dependency cache policy moves to `deps-v2` because older records do not carry RUNPATH, so the first build after upgrading misses cached install and closure dependency layers once; vendored layers are unaffected. `check-base --requirements-report` now limits names and paths to 4,096 UTF-8 bytes.
