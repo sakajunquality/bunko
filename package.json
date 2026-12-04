@@ -55,7 +55,8 @@
     "test:fonts": "bun scripts/validation/fonts-smoke.ts",
     "test:image-acceptance": "bun scripts/validation/image-acceptance.ts",
     "test:cross-device": "bun scripts/validation/cross-device-smoke.ts",
-    "test:node": "bun scripts/validation/node-smoke.ts"
+    "test:node": "bun scripts/validation/node-smoke.ts",
+    "test:vendored-native": "bun test/vendored-native-smoke.ts"
   },
   "devDependencies": {
     "@babel/parser": "7.29.9",

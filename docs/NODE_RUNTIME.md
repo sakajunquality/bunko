@@ -64,7 +64,7 @@ Node and Bun application/dependency cache identities are separated. Existing Bun
 
 ## Validation
 
-`bun run build && bun run test:node` exercises glibc/musl × bundle/source × amd64/arm64. It loads disposable images into Docker and checks a real HTTP request, explicit asset read and UID 65532 under read-only/no-network constraints. Set `BUNKO_SMOKE_PLATFORMS` to select available emulation and `BUNKO_NODE_MAJOR=22` to test Node 22; CI exercises both supported majors. Unit tests additionally check configuration, API rejection, host Node execution, SBOM/provenance and identical-runtime rebasing. These tests do not cover every npm package or native addon.
+`bun run build && bun run test:node` exercises glibc/musl × bundle/source × amd64/arm64. It loads disposable images into Docker and checks a real HTTP request, explicit asset read and UID 65532 under read-only/no-network constraints. Set `BUNKO_SMOKE_PLATFORMS` to select available emulation and `BUNKO_NODE_MAJOR=22` to test Node 22; CI exercises both supported majors. Unit tests additionally check configuration, API rejection, host Node execution, SBOM/provenance and identical-runtime rebasing. These tests do not cover every npm package or native addon. `bun run test:vendored-native` runs sharp from a vendored pnpm tree on a `node:24-bookworm-slim` base; see [vendored dependencies](SOURCE_MODE.md#vendored-dependencies).
 
 References: [distroless Node images](https://github.com/GoogleContainerTools/distroless/blob/main/nodejs/README.md), [Node releases](https://github.com/nodejs/node/releases).
 

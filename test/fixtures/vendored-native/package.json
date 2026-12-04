@@ -1,0 +1,15 @@
+{
+  "name": "vendored-native-app",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "dependencies": { "sharp": "0.35.6" },
+  "bunko": {
+    "mode": "source",
+    "depsSource": "vendored",
+    "entrypoint": "index.mjs",
+    "base": "node@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f",
+    "runtime": { "kind": "node", "node": "24" },
+    "nativeRequired": ["sharp"]
+  }
+}
