@@ -77,6 +77,12 @@ inputs:
   asset-contexts:
     description: 'Named asset bindings, NAME=DIR, one per line'
     default: ''
+  deps-strategy:
+    description: 'Dependency strategy: production or closure (empty uses package configuration)'
+    default: ''
+  deps-source:
+    description: 'Dependency source: install or vendored; requires bunko >=0.12.8 (empty uses package configuration)'
+    default: ''
   install-cache:
     description: 'Bun package download cache directory, separate from cache-dir'
     default: ''
@@ -211,6 +217,8 @@ runs:
         BUNKO_INPUT_CACHE_EXPORT_ERROR: ${{ inputs.cache-export-error }}
         BUNKO_INPUT_CACHE_WRITE: ${{ inputs.cache-write }}
         BUNKO_INPUT_ASSET_CONTEXTS: ${{ inputs.asset-contexts }}
+        BUNKO_INPUT_DEPS_STRATEGY: ${{ inputs.deps-strategy }}
+        BUNKO_INPUT_DEPS_SOURCE: ${{ inputs.deps-source }}
         BUNKO_INPUT_INSTALL_CACHE: ${{ inputs.install-cache }}
         BUNKO_INPUT_BARE: ${{ inputs.bare }}
         BUNKO_INPUT_IMAGE_USER: ${{ inputs.image-user }}

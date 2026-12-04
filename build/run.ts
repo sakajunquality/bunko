@@ -19,6 +19,9 @@ export function buildArguments(inputs: Inputs, root: string): { args: string[]; 
   if (push && !inputs.repo) throw new Error("The build Action requires repo when push is true");
   const layout = !push || boolean(inputs["export-layout"], false) ? join(root, "layout") : "";
   if (inputs.sign && !["none", "key", "keyless"].includes(inputs.sign)) throw new Error("sign must be none, key or keyless");
+  // Checked here so a typo fails before the installed CLI is inspected or any build work starts; empty leaves package configuration authoritative.
+  if (inputs["deps-strategy"] && !["production", "closure"].includes(inputs["deps-strategy"])) throw new Error("deps-strategy must be production or closure");
+  if (inputs["deps-source"] && !["install", "vendored"].includes(inputs["deps-source"])) throw new Error("deps-source must be install or vendored");
   const args = ["build", resolve(inputs.path || "."), `--push=${push}`, "--report", report];
   if (inputs["auth-sources"]) args.push("--auth-source", inputs["auth-sources"]);
   if (inputs.sign && inputs.sign !== "none") args.push("--sign", inputs.sign);
@@ -28,7 +31,7 @@ export function buildArguments(inputs: Inputs, root: string): { args: string[]; 
   if (layout) args.push("--oci-layout", layout);
   if (references) args.push("--image-refs", references);
   if (boolean(inputs.bare, false)) args.push("--bare");
-  for (const [input, flag] of [["repo", "repo"], ["platforms", "platform"], ["mode", "mode"], ["base", "base"], ["base-layout", "base-layout"], ["cache-dir", "cache-dir"], ["cache-repo", "cache-repo"], ["cache-export-error", "cache-export-error"], ["runtime-inject", "runtime-inject"], ["registry-config", "registry-config"], ["install-cache", "install-cache"], ["image-user", "image-user"]]) {
+  for (const [input, flag] of [["repo", "repo"], ["platforms", "platform"], ["mode", "mode"], ["base", "base"], ["base-layout", "base-layout"], ["cache-dir", "cache-dir"], ["cache-repo", "cache-repo"], ["cache-export-error", "cache-export-error"], ["runtime-inject", "runtime-inject"], ["registry-config", "registry-config"], ["install-cache", "install-cache"], ["image-user", "image-user"], ["deps-strategy", "deps-strategy"], ["deps-source", "deps-source"]]) {
     if (inputs[input!]) args.push(`--${flag}`, inputs[input!]!);
   }
   for (const [input, flag] of [["targets", "target"], ["tags", "tag"], ["cache-from", "cache-from"], ["cache-to", "cache-to"], ["asset-contexts", "asset-context"], ["registry-mirrors", "registry-mirror"]]) for (const value of list(inputs[input!])) args.push(`--${flag}`, value);

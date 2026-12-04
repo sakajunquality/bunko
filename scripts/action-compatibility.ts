@@ -16,5 +16,10 @@ async function inspect(executable: string, argument: string): Promise<string> {
 }
 export async function assertActionCLI(executable: string, args: string[]): Promise<void> {
   assertActionVersion(await inspect(executable, "version"));
-  if (args.includes("--smoke-load-timeout") && !(await inspect(executable, "--help")).includes("--smoke-load-timeout")) throw new Error("The installed bunko does not support --smoke-load-timeout; install a release containing that feature or omit the timeout input");
+  // Flags newer than the minimum CLI are checked against --help so an older pinned release fails with the input to omit;
+  // an option matches only at a boundary, so a longer option sharing its prefix does not satisfy it.
+  const newer = ([["--smoke-load-timeout", "timeout"], ["--deps-source", "deps-source"]] as const).filter(([flag]) => args.includes(flag));
+  if (!newer.length) return;
+  const help = await inspect(executable, "--help");
+  for (const [flag, input] of newer) if (!new RegExp(`(?:^|\\s)${flag}(?:[\\s=<,]|$)`, "m").test(help)) throw new Error(`The installed bunko does not support ${flag}; install a release containing that feature or omit the ${input} input`);
 }

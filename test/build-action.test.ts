@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { parse } from "yaml";
 import { appendReportSummary, buildArguments, buildSummary, imageResults, runBuildAction } from "../build/run.ts";
 import { prepareRelease } from "../scripts/release.ts";
 import { setup } from "../scripts/setup.ts";
@@ -79,10 +80,13 @@ test("installed CLI builds two workspace targets and exposes report/layout witho
 
 /** A stub CLI keeps summary behavior testable without a real build. Fixture path and exit code are
  * baked into the script because spawned children do not observe later process.env mutations. */
-async function stubCLI(directory: string, options: { report?: string; exit?: number } = {}): Promise<string> {
+async function stubCLI(directory: string, options: { report?: string; exit?: number; help?: string; log?: string } = {}): Promise<string> {
   await mkdir(directory, { recursive: true });
   const copy = options.report ? `if [ -n "$target" ]; then cp ${JSON.stringify(options.report)} "$target"; fi\n` : "";
-  await writeFile(join(directory, "bunko"), `#!/bin/sh\nif [ "$1" = "version" ]; then echo 0.10.0; exit 0; fi\ntarget=""\nwhile [ $# -gt 0 ]; do\n  if [ "$1" = "--report" ]; then target="$2"; fi\n  shift\ndone\n${copy}exit ${options.exit ?? 0}\n`, { mode: 0o755 });
+  const help = options.help ? `if [ "$1" = "--help" ]; then echo ${JSON.stringify(options.help)}; exit 0; fi\n` : "";
+  // Each invocation's first argument is appended to the log, so tests can tell inspection from a build.
+  const log = options.log ? `echo "$1" >> ${JSON.stringify(options.log)}\n` : "";
+  await writeFile(join(directory, "bunko"), `#!/bin/sh\n${log}if [ "$1" = "version" ]; then echo 0.10.0; exit 0; fi\n${help}target=""\nwhile [ $# -gt 0 ]; do\n  if [ "$1" = "--report" ]; then target="$2"; fi\n  shift\ndone\n${copy}exit ${options.exit ?? 0}\n`, { mode: 0o755 });
   return directory;
 }
 async function withActionEnvironment<T>(values: Record<string, string | undefined>, task: () => Promise<T>): Promise<T> {
@@ -149,6 +153,54 @@ test("build Action forwards typed cache sources, destinations and export policy 
   expect(result.args.slice(result.args.indexOf("--cache-export-error"), result.args.indexOf("--cache-export-error") + 2)).toEqual(["--cache-export-error", "fail"]);
 });
 
+test("build Action maps validated dependency strategy and source inputs only when provided", () => {
+  const defaults = buildArguments({ "deps-strategy": "", "deps-source": "" }, "/tmp/action");
+  for (const flag of ["--deps-strategy", "--deps-source"]) expect(defaults.args).not.toContain(flag);
+  const explicit = buildArguments({ "deps-strategy": "production", "deps-source": "vendored" }, "/tmp/action");
+  const after = (flag: string) => explicit.args[explicit.args.indexOf(flag) + 1];
+  expect(after("--deps-strategy")).toBe("production"); expect(after("--deps-source")).toBe("vendored");
+  const other = buildArguments({ "deps-strategy": "closure", "deps-source": "install" }, "/tmp/action").args;
+  expect(other.slice(other.indexOf("--deps-strategy"), other.indexOf("--deps-strategy") + 2)).toEqual(["--deps-strategy", "closure"]);
+  expect(other.slice(other.indexOf("--deps-source"), other.indexOf("--deps-source") + 2)).toEqual(["--deps-source", "install"]);
+  expect(() => buildArguments({ "deps-source": "Vendored" }, "/tmp/action")).toThrow("deps-source must be install or vendored");
+  expect(() => buildArguments({ "deps-source": "vendored;$(not-a-command)" }, "/tmp/action")).toThrow("deps-source must be install or vendored");
+  expect(() => buildArguments({ "deps-strategy": "shared" }, "/tmp/action")).toThrow("deps-strategy must be production or closure");
+});
+
+test("build Action refuses deps-source with a CLI that does not advertise it before building", async () => {
+  const directory = join(root, "deps-source-preflight"); await mkdir(directory, { recursive: true });
+  const digest = `sha256:${"d".repeat(64)}`, report = join(directory, "report.json");
+  await writeFile(report, JSON.stringify({ schemaVersion: 2, target: "api", root: { digest } }));
+  const stub = async (name: string, help?: string) => {
+    const log = join(directory, `${name}.log`);
+    return { bin: await stubCLI(join(root, `stub-${name}`), { report, log, ...help ? { help } : {} }), calls: async () => (await Bun.file(log).exists() ? await readFile(log, "utf8") : "").trim().split("\n").filter(Boolean) };
+  };
+  const run = (bin: string, inputs: Record<string, string>) =>
+    withActionEnvironment({ PATH: `${bin}:${process.env.PATH ?? ""}`, RUNNER_TEMP: root, GITHUB_OUTPUT: undefined, GITHUB_STEP_SUMMARY: undefined }, () => runBuildAction({ path: directory, ...inputs }));
+  const refusal = "does not support --deps-source; install a release containing that feature or omit the deps-source input";
+  const older = await stub("older");
+  await expect(run(older.bin, { "deps-source": "vendored" })).rejects.toThrow(refusal);
+  expect(await older.calls()).toEqual(["version", "--help"]);
+  // A longer option sharing the prefix is not the requested option.
+  const prefixed = await stub("prefixed", "  --deps-source-file <path>");
+  await expect(run(prefixed.bin, { "deps-source": "vendored" })).rejects.toThrow(refusal);
+  expect(await prefixed.calls()).toEqual(["version", "--help"]);
+  // Inputs left empty never require the newer flag, so the minimum CLI keeps working.
+  const minimum = await stub("minimum");
+  await run(minimum.bin, {});
+  expect(await minimum.calls()).toEqual(["version", "build"]);
+  const current = await stub("current", "  --deps-source <name>     install (default) or vendored");
+  await run(current.bin, { "deps-source": "vendored" });
+  expect(await current.calls()).toEqual(["version", "--help", "build"]);
+});
+
+test("build/action.yml passes both dependency inputs to the build step environment", async () => {
+  const action = parse(await readFile(join(import.meta.dir, "..", "build", "action.yml"), "utf8"));
+  for (const name of ["deps-strategy", "deps-source"]) expect(action.inputs[name]).toMatchObject({ default: "" });
+  const build = action.runs.steps.find((step: { id?: string }) => step.id === "build");
+  expect(build.env.BUNKO_INPUT_DEPS_STRATEGY).toBe("${{ inputs.deps-strategy }}");
+  expect(build.env.BUNKO_INPUT_DEPS_SOURCE).toBe("${{ inputs.deps-source }}");
+});
 
 test("summary appends respect the remaining budget including missing reports", async () => {
   const output = join(root, "nearly-full-summary");
