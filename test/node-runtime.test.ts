@@ -128,6 +128,123 @@ test("Node feature detection permits unreachable Bun branches but still rejects 
   for (const code of ['typeof Bun === "undefined" && Bun.serve({})', 'typeof Bun !== "undefined" ? null : Bun.version', 'if (unknown) Bun.serve({})']) expect(() => rejectBunRuntime(code, "invalid.js")).toThrow("Bun-only");
 });
 
+test.each([
+  ["core-js minified runtime detection", 'var e = fy("Bun/") ? "BUN" : fy("Deno/") ? "DENO" : fy("Node.js/") ? "NODE" : i.Bun && "string" == typeof Bun.version ? "BUN" : i.Deno && "object" == typeof Deno.version ? "DENO" : "REST";'],
+  ["global && guard", "const version = globalThis.Bun && Bun.version;"],
+  ["minified typeof global member", 'const f = typeof globalThis.Bun < "u" ? Bun.file(x) : null;'],
+  ["typeof global member comparison", 'const f = typeof global.Bun !== "undefined" ? Bun.file(x) : null;'],
+  ["if/else on global member", "if (global.Bun) { Bun.write(path, data); } else { writeFileSync(path, data); }"],
+  ["negated || guard", "!globalThis.Bun || Bun.version;"],
+  ["undefined/null comparisons", "globalThis.Bun !== undefined && Bun.version; global.Bun != null ? Bun.file(x) : void 0;"],
+  ["optional chaining on the global member", "const v = globalThis.Bun?.version; globalThis.Bun?.file(x); globalThis.Bun?.file(x) ? Bun.write(x) : 0;"],
+  ["grouped optional chain called optionally", '(globalThis.Bun?.file)?.("x");'],
+  ["template-literal key", "globalThis[`Bun`] && Bun.version;"],
+  ["escaping closure inside a global guard", "const f = globalThis.Bun && (() => Bun.file(x)); let g; if (global.Bun) g = () => Bun.write(x); g?.();"],
+  ["webpack global alias", "n.g.Bun && Bun.file(x);"],
+  ["computed alias property", 'i["Bun"] ? Bun.file(x) : null;'],
+  ["alias if guard", "if (i.Bun) Bun.write(x); else write(x);"],
+  ["compound && guard", "globalThis.Bun && ready && Bun.file(x);"],
+  ["compound if guard", 'if (globalThis.Bun && typeof Bun.version === "string") Bun.file(x);'],
+  ["compound || guard", "!globalThis.Bun || !ready || Bun.file(x);"],
+  ["?? and comparison guard", "(globalThis.Bun ?? null) === null || Bun.file(x);"],
+  ["compound typeof Bun guard", 'typeof Bun !== "undefined" && ready ? Bun.serve({}) : 0;'],
+  ["compound alias && guard", "i.Bun && ready && Bun.file(x); if (i.Bun && ready) Bun.write(x);"],
+  ["grouped optional chain forwarded and called optionally", '(0, globalThis.Bun?.file)?.("x"); const v = (0, globalThis.Bun?.version);'],
+  ["sequence-tail global && guard", '(0, globalThis.Bun) && Bun.file("x");'],
+  ["sequence-tail global if, ! and typeof guards", 'if ((0, global.Bun)) Bun.write(x); !(0, globalThis.Bun) || Bun.version; typeof (0, globalThis.Bun) < "u" ? Bun.file(x) : 0;'],
+  ["sequence-tail alias guard", "(0, i.Bun) && Bun.file(x);"],
+  ["skipped optional-chain arguments, keys and later links", "globalThis.Bun?.file(Bun.version); globalThis.Bun?.[Bun.version]; (globalThis.Bun?.file)?.(Bun.version); globalThis.Bun?.file(x).then(Bun.write);"],
+  ["?? short-circuit", "!globalThis.Bun ?? Bun.file(x);"],
+  ["parenthesized typeof Bun", 'typeof (Bun) !== "undefined" && Bun.file(x);'],
+  ["parenthesized global member guard", "(globalThis).Bun && Bun.file(x);"],
+  ["assignment and decided conditional in a guard test", 'if (x = globalThis.Bun?.version) Bun.file("x"); if (true ? globalThis.Bun?.version : undefined) Bun.file("x"); if (typeof Bun < "u" ? 1 : globalThis.Bun?.x) Bun.file(x);'],
+  ["string-key and parenthesized alias chains", 'n["g"].Bun && Bun.file(x); (n.g).Bun && Bun.file(x);'],
+  /** Documented limitation: an optional-chain result that leaves the immediate wrappers (variable, await, literal, call) is not tracked. */
+  ["stored optional-chain result called later", 'const f = globalThis.Bun?.file; f("x"); let g; g ??= globalThis.Bun?.file; g("x");'],
+  ["optional-chain result through await, array and object literals", 'async function run() { (await globalThis.Bun?.file)("x"); } [globalThis.Bun?.file][0]("x"); ({ f: globalThis.Bun?.file }).f("x");'],
+  /** Documents the alias heuristic's trade-off: a non-global object with a truthy `Bun` reaches the branch and throws under Node. */
+  ["heuristic: non-global object passed as alias", 'function f(i) { return i.Bun && (() => Bun.file("x")); } f({ Bun: true })();'],
+  /** Not modeled: the guard assumes Node's global object has no `Bun` property, so a polyfill getter is outside its contract. */
+  ["global Bun getter polyfill", 'Object.defineProperty(globalThis, "Bun", { get: () => shim }); globalThis.Bun && Bun.version;'],
+])("Node guard accepts Bun presence tests on global objects and aliases: %s", (_, code) => {
+  expect(() => rejectBunRuntime(code, "chunk.js")).not.toThrow();
+  expect(() => rejectBunRuntime(code, "chunk.js", undefined, true)).not.toThrow();
+});
+
+test.each([
+  ["member call", "globalThis.Bun.file(x)"], ["optional call after a member", "globalThis.Bun.file?.(x)"],
+  ["captured global member", "const B = globalThis.Bun; B.file();"], ["right operand", "x || globalThis.Bun"],
+  ["template-literal key call", "globalThis[`Bun`].file(x)"],
+  ["declared alias", "const g = globalThis; g.Bun.file();"], ["parenthesized declared alias", "var g = (global); if (ready) g.Bun.write(x);"],
+  ["assigned alias", 'let g; g = globalThis; g.Bun.file("x");'], ["chained assignment alias", "var a, b; a = b = (global); b.Bun.file(x);"],
+  ["transitive alias", 'const h = globalThis, g = h; g.Bun.file("x");'], ["transitive assigned alias", "const h = global; let g; g = h; g.Bun.write(x);"],
+  ["destructured", "const { Bun: B } = globalThis; B.file(x);"], ["destructured shorthand", "const { Bun } = global; Bun.file(x);"],
+  ["destructuring assignment", "let B; ({ Bun: B } = globalThis);"], ["destructured alias", 'const g = globalThis; const { ["Bun"]: B } = g;'],
+  ["destructured parameter default", "function f({ Bun } = globalThis) { return Bun.file(x); }"],
+  ["grouped optional chain call", '(globalThis.Bun?.file)("x")'], ["grouped optional chain member", "(globalThis.Bun?.file).call(null, x)"],
+  ["grouped optional chain construct", 'new (globalThis.Bun?.Glob)("*")'],
+  ["sequence alias", 'const g = (0, globalThis); g.Bun.file("x");'], ["conditional alias", "const g = c ? globalThis : x; g.Bun.file(x);"],
+  ["|| alias", "const g = a || globalThis; g.Bun.file(x);"], ["?? alias", "const g = a ?? global; g.Bun.file(x);"],
+  ["assigned sequence alias", "let g; g = (x, y = global); g.Bun.file(x);"], ["destructured && alias", "const g = a && globalThis; const { Bun } = g;"],
+  ["sequence-forwarded chain call", '(0, globalThis.Bun?.file)("x")'], ["assignment-forwarded chain call", 'let f; (f = globalThis.Bun?.file)("x")'],
+  ["conditional-forwarded chain call", '(c ? globalThis.Bun?.file : g)("x")'], ["logical-forwarded chain call", '(globalThis.Bun?.file || g)("x")'],
+  ["sequence-forwarded chain member", "(0, globalThis.Bun?.Glob).prototype"], ["sequence-forwarded chain construct", 'new (0, globalThis.Bun?.Glob)("*")'],
+  ["sequence-forwarded chain tag", "(0, globalThis.Bun?.file)`x`"],
+  ["compound guard decided true", 'if (typeof Bun === "undefined" || ready) Bun.serve({});'], ["compound guard unknown", 'if (ready || typeof Bun !== "undefined") Bun.serve({});'],
+  ["?? right operand", "globalThis.Bun ?? Bun.file(x)"],
+  ["parameter default alias", 'function f(g = globalThis) { g.Bun.file("x"); } f();'], ["arrow parameter default transitive alias", "const h = globalThis; const f = (g = h) => g.Bun.file(x);"],
+  ["object destructuring default alias", "const { g = globalThis } = o; g.Bun.file(x);"], ["array destructuring default alias", "const [g = global] = a; g.Bun.file(x);"],
+  ["forwarded parameter default alias", "function f({ g } = {}, h = (0, g ?? globalThis)) { h.Bun.file(x); }"],
+  ["logical assignment alias", "let g; g ??= globalThis; g.Bun.file(x);"], ["destructured parameter default alias", "function f(g = globalThis) { const { Bun } = g; }"],
+  ["earlier sequence operand", "(Bun.file(x), globalThis.Bun) && y"],
+  ["parenthesized global base", "(globalThis).Bun.file(x)"], ["sequence global base", "(0, globalThis).Bun.file(x)"],
+  ["assignment global base", "(x = globalThis).Bun.file(x)"], ["parenthesized alias base", "const g = globalThis; (g).Bun.file(x)"],
+  ["conditional global base", "(c ? globalThis : o).Bun.file(x)"], ["?? right operand after optional chain", "globalThis.Bun?.x ?? Bun.file()"],
+  ["parenthesized Bun member", "typeof (Bun).x"],
+  ...["??=", "||=", "&&="].flatMap((op) => [
+    [`${op} result as member base`, `let g; (g ${op} globalThis).Bun.file("x")`],
+    [`${op} result destructured`, `let g; const { Bun } = (g ${op} global);`],
+    [`${op}-forwarded chain call`, `let f; (f ${op} globalThis.Bun?.file)("x")`],
+  ]),
+  ["computed non-literal alias chain", "n[k].Bun && Bun.file(x)"],
+  ["parenthesized require", '(require)("bun:sqlite")'], ["parenthesized import.meta", '(import.meta).require("x")'],
+  ["parenthesized require under alias", 'i.Bun && (require)("bun:sqlite")'],
+  ["undecided conditional in a guard test", "if (c ? globalThis.Bun?.version : 1) Bun.file(x)"],
+  ["decided conditional selecting a truthy-unknown branch", "if (false ? globalThis.Bun?.version : 1) Bun.file(x)"],
+  ["sequence-tail require", '(0, require)("bun")'], ["sequence-tail import.meta", '(0, import.meta).require("x")'],
+  ["nested sequence-tail require under alias", 'i.Bun && (0, (require))("bun:sqlite")'], ["parenthesized import.meta under alias", 'i.Bun && (import.meta).require("x")'], ["sequence-tail global alternate", "(0, globalThis.Bun) ? 0 : Bun.file(x)"], ["alias || inside &&", "i.Bun || ready && Bun.file(x)"],
+  ["self is not a Node global", "!self.Bun || Bun.version"], ["window is not a Node global", "window.Bun && Bun.version"],
+  ["window is not an alias", "if (window.Bun) Bun.file(x);"],
+  ["wrong polarity", "i.Bun || Bun.file(x)"], ["negated alias", "!i.Bun ? 0 : Bun.file(x)"], ["alias alternate", "i.Bun ? 0 : Bun.file(x)"],
+  ["unguarded", "Bun.version"], ["second statement unguarded", "i.Bun && Bun.file(x); Bun.write(y)"],
+  ["bun: import under alias", 'i.Bun && require("bun:sqlite")'], ["import.meta under alias", 'i.Bun && import.meta.require("x")'],
+  ["global member under alias", "i.Bun && globalThis.Bun.file(x)"], ["loose comparison with false", "globalThis.Bun == false || Bun.version"],
+  ["getter object is not an alias", "({ get Bun() { return true; } }).Bun && Bun.file(x)"],
+  ["shadowed globalThis parameter", "function f(globalThis) { return globalThis.Bun && Bun.version; }"],
+  ["shadowed globalThis const", "const globalThis = {}; if (globalThis.Bun) Bun.write(x);"],
+])("Node guard still rejects Bun use outside presence tests: %s", (_, code) => {
+  expect(() => rejectBunRuntime(code, "chunk.js")).toThrow("Bun-only");
+});
+
+test("Node guard follows grouped optional chains through TypeScript wrappers", () => {
+  for (const code of ['(globalThis.Bun?.file as any)("x")', '(globalThis.Bun?.file!)("x")', '(<any>globalThis.Bun?.file)("x")', '(globalThis.Bun?.file satisfies unknown)("x")'])
+    expect(() => rejectBunRuntime(code, "chunk.ts")).toThrow("Bun-only");
+  expect(() => rejectBunRuntime('(globalThis.Bun?.file as any)?.("x"); if ((globalThis.Bun as any) && ready) Bun.file(x); typeof (Bun as any) < "u" && Bun.file(x);', "chunk.ts")).not.toThrow();
+  expect(() => rejectBunRuntime("(globalThis as any).Bun.file(x)", "chunk.ts")).toThrow("Bun-only");
+  for (const code of ['(require as any)("bun:sqlite")', '(require!)("bun")', '(import.meta as any).require("x")', 'i.Bun && (<any>import.meta).dir'])
+    expect(() => rejectBunRuntime(code, "chunk.ts")).toThrow("Bun-only");
+  expect(() => rejectBunRuntime('function load(require: any) { return (require as any)("bun:sqlite"); }', "chunk.ts")).not.toThrow();
+});
+
+test("Node guard keeps local bindings and non-Node globals outside global-object rules", () => {
+  for (const code of [
+    "const globalThis = { Bun: {} }; globalThis.Bun.file(x);", "function f(Bun) { return globalThis.Bun || Bun.file(x); }",
+    "const g = globalThis; function f(g) { return g.Bun.file(x); }", "let g = globalThis; function f() { let g = {}; return g.Bun.file(x); }",
+    "self.Bun.file(x)", "window.Bun.file(x)", "const v = i.Bun?.file(x);", "const g = globalThis; const { Deno } = g;",
+    "function f(g = other) { return g.Bun.file(x); }", 'function f(require) { return (0, require)("bun:sqlite"); }',
+  ]) expect(() => rejectBunRuntime(code, "chunk.js")).not.toThrow();
+});
+
 test("official Node base majors are inferred and conflicting declarations fail", () => {
   expect(nodeMajor(undefined, undefined, "node:22-alpine")).toBe("22");
   expect(nodeMajor(undefined, undefined, "node:24.2.0-bookworm")).toBe("24");
@@ -159,4 +276,9 @@ test.each(["bundle", "source"] as const)("unused dependency adapters do not bloc
 test("Node guard treats JSX component names and member objects as runtime references", () => {
   for (const code of ["const x = <Bun />", "const x = <Bun.file />", "const x = <globalThis.Bun />"]) expect(() => rejectBunRuntime(code, "component.tsx")).toThrow("Bun-only runtime API");
   for (const code of ["function render(Bun) { return <Bun.file /> }", "const x = <Component Bun='attribute' />", "const x = <Components.Bun />"]) expect(() => rejectBunRuntime(code, "component.tsx")).not.toThrow();
+});
+
+test("Node guard rejects JSX member names through global-object aliases", () => {
+  for (const code of ["const x = <globalThis.Bun.file />", "const g = globalThis; const x = <g.Bun.file />", "let g; g = global; const x = <g.Bun />"]) expect(() => rejectBunRuntime(code, "component.tsx")).toThrow("Bun-only runtime API");
+  expect(() => rejectBunRuntime("const g = globalThis; function render(g) { return <g.Bun.file /> }", "component.tsx")).not.toThrow();
 });

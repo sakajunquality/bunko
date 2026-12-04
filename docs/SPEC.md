@@ -359,7 +359,7 @@ Version 0.4.0 also rejects explicitly selected credential/internal names (such a
 
 ## Node runtime output
 
-`runtime.kind` defaults to Bun; `node` selects Node execution with the same Bun build and dependency toolchain. Node supports bundled ESM and JavaScript source with glibc/musl bases. Compile, type stripping and runtime injection are unsupported. See [Node runtime support](NODE_RUNTIME.md) for the configuration, static guard, cache identity, declared-version inventory and rebase contracts.
+`runtime.kind` defaults to Bun; `node` selects Node execution with the same Bun build and dependency toolchain. Node supports bundled ESM and JavaScript source with glibc/musl bases. Compile, type stripping and runtime injection are unsupported. See [Node runtime support](NODE_RUNTIME.md) for the configuration, static guard, cache identity, declared-version inventory and rebase contracts. The static guard accepts reachable Bun API references only under the guard forms listed in NODE_RUNTIME.md "Compatibility boundaries", subject to the limitations documented there; it is a static check, not proof of Node compatibility.
 
 
 ## Registry credential sources
