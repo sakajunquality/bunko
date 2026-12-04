@@ -1,10 +1,12 @@
 import { inactiveLibcVariants } from "./native-variants.ts";
 import { posix } from "node:path";
-import { baseNode, type BaseFilesystem } from "./runtime-layer.ts";
+import { baseNode, climbsAboveRoot, type BaseFilesystem } from "./runtime-layer.ts";
 import type { NativeBinary } from "./deps.ts";
+import { nativeLimits } from "./native-metadata.ts";
 
-/** Static filesystem evidence only: presence does not establish loader search, ABI or trust. */
-export function baseCapabilities(tree: BaseFilesystem, config: { Env?: string[]; User?: string; WorkingDir?: string }, workdir = config.WorkingDir || "/", native: NativeBinary[] = []) {
+/** Static filesystem evidence only: presence does not establish loader search, ABI or trust.
+ * `packaged` is the merged tree of the image's own deps/assets/app layers; without it, RUNPATH entries are not consulted. */
+export function baseCapabilities(tree: BaseFilesystem, config: { Env?: string[]; User?: string; WorkingDir?: string }, workdir = config.WorkingDir || "/", native: NativeBinary[] = [], packaged?: BaseFilesystem) {
   const env = Object.fromEntries((config.Env ?? []).filter((value) => value.includes("=")).map((value) => { const split = value.indexOf("="); return [value.slice(0, split), value.slice(split + 1)]; }));
   const unresolvedPaths = new Set<string>();
   const nodeAt = (path: string) => { try { return baseNode(tree, path); } catch { unresolvedPaths.add(path); return undefined; } };
@@ -32,9 +34,37 @@ export function baseCapabilities(tree: BaseFilesystem, config: { Env?: string[];
     if (!libraries.has("libc.so")) libraries.set("libc.so", candidates);
   }
   const inactive = inactiveLibcVariants(native, executableLoaders);
+  const image = packaged && new Map([...tree, ...packaged]), shipped = new Set(packaged?.values());
+  /** First RUNPATH/RPATH directory whose entry resolves, within the image, to a nonempty file the packaged layers supply.
+   * `$ORIGIN` is the requiring file's image directory; `$LIB`/`$PLATFORM`, relative entries and paths above `/` are skipped. */
+  // Distinct lookups are memoized and capped (nativeLimits.lookups); only names missing from the base are looked up, so
+  // real images stay far below the cap. Past it, the advisory stops resolving and remaining requirements stay missing.
+  const lookups = new Map<string, boolean>();
+  let exhausted = false;
+  const provided = (binary: NativeBinary, name: string) => {
+    // NEEDED names keep main's lossy decoding; a replacement character may stand for invalid bytes, so never match it.
+    if (!image || name.includes("/") || name.includes("�")) return;
+    const origin = "/" + posix.dirname(binary.path.replace(/^\/+/, ""));
+    for (const entry of binary.runpath ?? []) {
+      const directory = entry.replace(/\$\{ORIGIN\}|\$ORIGIN(?![A-Za-z0-9_])/g, origin);
+      if (!directory.startsWith("/") || directory.includes("$") || climbsAboveRoot(directory)) continue;
+      const path = posix.join(posix.normalize(directory), name);
+      let found = lookups.get(path);
+      if (found === undefined) {
+        if (lookups.size >= nativeLimits.lookups) { exhausted = true; return; }
+        let node: ReturnType<typeof baseNode>;
+        try { node = baseNode(image, path, true); } catch { node = undefined; }
+        found = node?.type === "file" && node.size > 0 && shipped.has(node);
+        lookups.set(path, found);
+      }
+      if (found) return path;
+    }
+  };
   const requirements = native.flatMap((binary) => binary.needed.map((name) => {
     const candidates = name.startsWith("/") ? file(name) ? [name] : [] : name.includes("/") ? [] : libraries.get(name) ?? [];
-    return { name, requiredBy: binary.path, candidates, status: inactive.has(binary.path) ? "inactive-libc-variant" : candidates.length ? "present" : (name.includes("/") && !name.startsWith("/")) || [...unresolvedPaths].some((path) => (name.startsWith("/") ? path === name : posix.basename(path) === name)) ? "unknown" : "missing-from-base" };
+    const status = inactive.has(binary.path) ? "inactive-libc-variant" : candidates.length ? "present" : (name.includes("/") && !name.startsWith("/")) || [...unresolvedPaths].some((path) => (name.startsWith("/") ? path === name : posix.basename(path) === name)) ? "unknown" : "missing-from-base";
+    const resolvedPath = status === "missing-from-base" ? provided(binary, name) : undefined;
+    return resolvedPath ? { name, requiredBy: binary.path, candidates, status: "provided-by-application", resolvedPath } : { name, requiredBy: binary.path, candidates, status };
   }));
   const directory = workdir === "/" ? undefined : nodeAt(workdir);
   const prefix = directoryPath(workdir) ?? workdir.replace(/^\/+|\/+$/g, "");
@@ -49,6 +79,7 @@ export function baseCapabilities(tree: BaseFilesystem, config: { Env?: string[];
     unresolvedPaths: [...unresolvedPaths].sort(),
     inactiveNativeVariants: [...inactive.values()],
     missingFromBase: requirements.filter((item) => item.status === "missing-from-base"),
-    unchecked: ["dynamic loader search paths, ELF architecture, ABI and symbol versions", "libraries supplied by application layers", "certificate trust contents and font family/glyph coverage"],
+    unchecked: ["dynamic loader search paths, ELF architecture, ABI and symbol versions", packaged ? "application-layer libraries outside the requiring file's RUNPATH/RPATH ($LIB/$PLATFORM tokens, LD_LIBRARY_PATH, loader configuration, dlopen)" : "libraries supplied by application layers", "certificate trust contents and font family/glyph coverage",
+      ...(exhausted ? [`RUNPATH/RPATH resolution beyond ${nativeLimits.lookups} distinct lookups`] : [])],
   };
 }

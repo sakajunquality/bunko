@@ -1,6 +1,6 @@
 import { sharedBlobs } from "../oci/shared-blobs.ts";
 import { assertFormatVersion, type PersistedFormat } from "../compatibility/formats.ts";
-import { cleanupAfterTasks, retainScratch } from "../runtime/invocation.ts";
+import { cleanupAfterTasks, retainScratch, throwIfCancelled } from "../runtime/invocation.ts";
 import { runtimePreparation } from "./runtime-preparation.ts";
 import { copyTree } from "../runtime/copy.ts";
 import { checkNodeLayers } from "./node-graph.ts";
@@ -25,7 +25,7 @@ import { offlineOptions } from "./offline.ts";
 import { installNetworkEnvironment, npmCertificate } from "./install-network.ts";
 import { installCachePath } from "./install-cache.ts";
 import { downloadRuntime, runtimeCachePath, type InjectedRuntime } from "./runtime-download.ts";
-import { assertRuntimeBase, baseFilesystem, injectedLayer, type BaseFilesystem } from "./runtime-layer.ts";
+import { applyLayers, assertRuntimeBase, baseFilesystem, injectedLayer, type BaseFilesystem } from "./runtime-layer.ts";
 import { locationHint, locationMessage, type LocationDiagnostics } from "./location-diagnostics.ts";
 import { imageMapping, normalizeAssetContexts, stageAssetMappings, type AssetMaterial } from "./asset-contexts.ts";
 import { assetCachePath } from "./asset-cache.ts";
@@ -384,6 +384,8 @@ async function prepareBuild(options: BuildOptions, context: BuildContext): Promi
     }
     const assetMaterials = [...materialsByIdentity.values()];
     const validatedNodeLayers = new Set<Digest>();
+    /** Packaged-layer trees keyed by layer digests; decoded only when a missing library may come from RUNPATH. */
+    const packagedTrees = new Map<Digest, Promise<BaseFilesystem>>();
     const records: CacheRecord[] = [];
     const plans: ClosurePlanRecord[] = [];
     async function runBuild(iteration: number): Promise<PlatformResult[]> {
@@ -599,7 +601,18 @@ async function prepareBuild(options: BuildOptions, context: BuildContext): Promi
         }
         const baseUser = base.config.config?.User;
         if (iteration === 1 && project.user === undefined && baseUser && isRootUser(baseUser)) log(`Base image declares User ${baseUser}; running as ${nonrootUser} (${platform.architecture}; set bunko.user to override)\n`);
-        const capabilities = baseCapabilities(tree, base.config.config ?? {}, project.workdir, native);
+        let capabilities = baseCapabilities(tree, base.config.config ?? {}, project.workdir, native);
+        // Native packages often ship companion libraries located through DT_RUNPATH/$ORIGIN. Resolve those against the
+        // actual packaged layers (including cache hits), in memory and without following links onto the host.
+        const packagedLayers = [depsLayer, assetsLayer, appLayer].filter((l): l is Layer => Boolean(l));
+        const searching = new Set(native.filter((binary) => binary.runpath?.length).map((binary) => binary.path));
+        if (packagedLayers.length && searching.size && capabilities.missingFromBase.some((item) => searching.has(item.requiredBy))) {
+          const packagedKey = sha256(canonicalJSON(packagedLayers.map((layer) => layer.descriptor.digest)));
+          if (!packagedTrees.has(packagedKey)) packagedTrees.set(packagedKey, applyLayers(store, { ...base, manifest: { ...base.manifest, layers: packagedLayers.map((layer) => layer.descriptor) }, config: { ...base.config, rootfs: { type: "layers", diff_ids: packagedLayers.map((layer) => layer.diffId) } } }, temporary));
+          // The advisory never fails a build: a tree beyond inspection limits keeps the base-only result.
+          const packaged = await packagedTrees.get(packagedKey)!.catch(() => { throwIfCancelled(); return undefined; });
+          if (packaged) capabilities = baseCapabilities(tree, base.config.config ?? {}, project.workdir, native, packaged);
+        }
         assertNativeLibc(project.runtimeLibc, native, new Set(capabilities.inactiveNativeVariants.map((item) => item.path)));
         const image = await assembleImage(store, base, layers, {
           runtimeKind: project.runtimeKind, rebase: { runtimeKind: project.runtimeKind, mode: project.mode, libc: project.runtimeLibc, bunVersion: toolchain.version, bunRevision: toolchain.revision, runtimeOrigin: project.mode === "compile" ? "compiled" : runtime ? "injected" : "base" },
@@ -610,7 +623,7 @@ async function prepareBuild(options: BuildOptions, context: BuildContext): Promi
             "org.bunko.source.digest": sourceDigest, "org.bunko.bun.version": toolchain.version, "org.bunko.bun.revision": toolchain.revision, "org.bunko.pack.format": packFormat,
             ...(project.depsSource === "vendored" ? { [vendoredOriginLabel]: "vendored" } : {}) },
         }, true);
-        if (iteration === 1) for (const missing of capabilities.missingFromBase) log(`BUNKO_MISSING_BASE_LIBRARY: base lacks ${missing.name}, required by ${missing.requiredBy}; application libraries and runtime loader compatibility remain unchecked\n`);
+        if (iteration === 1) for (const missing of capabilities.missingFromBase) log(`BUNKO_MISSING_BASE_LIBRARY: base lacks ${missing.name}, required by ${missing.requiredBy}; application libraries outside its RUNPATH/RPATH and runtime loader compatibility remain unchecked\n`);
         const baseMetadata = baseInventories[index];
         const compileRuntime = compileRuntimes[index] ? (({ path, ...metadata }) => metadata)(compileRuntimes[index]!.metadata) : undefined;
         result.push({ ...(project.runtimeKind === "node" ? { nodeRuntime: { version: project.nodeVersion!, path: project.bunPath, verified: false as const } } : {}), baseCapabilities: capabilities, runtimeCA: ca?.metadata, compileRuntime, runtime: runtime?.metadata, locations: application.locations, entrypoints: application.entrypoints ? Object.fromEntries(Object.entries(application.entrypoints).map(([name, path]) => [name, `${project.workdir}/${path}`])) : undefined, baseInventory: baseMetadata ? { described: baseMetadata.described, namespace: baseMetadata.document.documentNamespace as string, digest: baseMetadata.payload.digest, artifactDigest: baseMetadata.manifest.digest, reference: baseMetadata.reference! } : undefined, platform, manifest: image.manifest, config: image.config, layers, baseDigest: base.descriptor.digest, inventory, native, bundledInventory: application.inventory, closure: closureSizes, dependencyArtifact: dependencyArtifactDigest, ...(vendoredReport ? { vendored: vendoredReport } : {}) });

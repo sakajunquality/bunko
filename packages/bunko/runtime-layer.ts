@@ -105,8 +105,15 @@ export async function applyLayers(store: BlobStore, base: BaseImage, temporary: 
   } finally { await rm(directory, { recursive: true, force: true }); }
 }
 
-/** Resolve image links in memory, never against the host filesystem. */
-export function baseNode(tree: BaseFilesystem, absolute: string): BaseNode | undefined {
+/** Whether an image path's lexical `..` segments climb above `/`. Every leading slash is stripped first: absolute
+ * normalization would clamp `//../x` and `//a/../../x` to `/x` and hide the traversal. */
+export function climbsAboveRoot(path: string): boolean {
+  return /^\.\.(?:\/|$)/.test(posix.normalize(path.replace(/^\/+/, "") || "."));
+}
+
+/** Resolve image links in memory, never against the host filesystem. With `contained`, a relative link that
+ * climbs above the image root resolves to nothing instead of being clamped at `/`. */
+export function baseNode(tree: BaseFilesystem, absolute: string, contained = false): BaseNode | undefined {
   let path = pathName(absolute.replace(/^\//, ""));
   for (let hops = 0; hops < 40; hops++) {
     const chain = ancestors(path); let followed = false;
@@ -115,6 +122,7 @@ export function baseNode(tree: BaseFilesystem, absolute: string): BaseNode | und
       if (entry && (entry.type === "symlink" || entry.type === "link")) {
         if (!entry.link || /[\\\x00-\x1f\x7f]/.test(entry.link)) throw new Error("Invalid link in runtime base");
         const target = entry.link.startsWith("/") ? entry.link : `/${entry.type === "link" ? "" : posix.dirname(part) + "/"}${entry.link}`;
+        if (contained && climbsAboveRoot(target)) return undefined;
         path = pathName(posix.normalize(target + (index < chain.length - 1 ? `/${path.slice(part.length + 1)}` : "")).slice(1));
         followed = true; break;
       }

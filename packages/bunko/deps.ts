@@ -18,13 +18,15 @@ import type { Workspace } from "./workspace.ts";
 import type { Project } from "./config.ts";
 import { fileEntries, hashFile, OUTPUT_DIRECTORY } from "./files.ts";
 import { mapFiles } from "./concurrency.ts";
+import { nativeLimits, runpathEntries } from "./native-metadata.ts";
 import type { Toolchain } from "./toolchain.ts";
 
 const dependencyFields = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"] as const;
 export interface DependencyPlan { npmCertificate?: NpmCertificate; installPolicy?: InstallPolicy; manifest: Record<string, unknown>; workspace?: Workspace; workspaceSources?: Record<string, string>; lock?: Record<string, unknown>; npmrc?: string; registry: string; resolution: Record<string, string>; patches: Record<string, string> }
 /** `origin: "vendored"` marks self-reported package.json metadata from a host-supplied tree that no lockfile verifies. */
 export interface InventoryEntry { path: string; name: string; version: string; license?: string; ignoredInstallScripts?: string[]; origin?: "vendored" }
-export interface NativeBinary { path: string; architecture: string; needed: string[] }
+/** `runpath` holds DT_RUNPATH entries, or DT_RPATH entries when no DT_RUNPATH exists, in ELF order and unexpanded. */
+export interface NativeBinary { path: string; architecture: string; needed: string[]; runpath?: string[] }
 export interface OmittedAddon { path: string; reason: "foreign-format" | "foreign-architecture" }
 
 const ELF_MAGIC = Buffer.from([0x7f, 0x45, 0x4c, 0x46]);
@@ -360,40 +362,66 @@ export async function inspectELF(path: string, platform: Platform): Promise<Nati
     if (machine !== elfMachine(platform)) throw new Error(`Native ELF architecture mismatch: ${path}`);
     const offset = Number(header.readBigUInt64LE(32)), count = header.readUInt16LE(56), size = header.readUInt16LE(54);
     if (!Number.isSafeInteger(offset) || size < 56 || count > 4096) throw new Error("Invalid ELF program headers");
+    const fileSize = (await file.stat()).size;
+    /** A file range must be expressible as safe integers and lie entirely inside the file. */
+    const inFile = (start: number, length: number) => Number.isSafeInteger(start) && Number.isSafeInteger(length) && start >= 0 && length >= 0 && start + length <= fileSize;
+    if (count && !inFile(offset, count * size)) throw new Error("Truncated ELF segment");
     const segments: { type: number; offset: number; address: number; size: number }[] = [];
     for (let i = 0; i < count; i++) {
       const bytes = Buffer.alloc(size);
       if ((await file.read(bytes, 0, size, offset + i * size)).bytesRead !== size) throw new Error("Truncated ELF segment");
-      segments.push({ type: bytes.readUInt32LE(0), offset: Number(bytes.readBigUInt64LE(8)), address: Number(bytes.readBigUInt64LE(16)), size: Number(bytes.readBigUInt64LE(32)) });
+      const segment = { type: bytes.readUInt32LE(0), offset: Number(bytes.readBigUInt64LE(8)), address: Number(bytes.readBigUInt64LE(16)), size: Number(bytes.readBigUInt64LE(32)) };
+      // Only PT_LOAD and PT_DYNAMIC are read; both must describe file-backed bytes (p_filesz) inside the file.
+      if ((segment.type === 1 || segment.type === 2) && (!inFile(segment.offset, segment.size) || !Number.isSafeInteger(segment.address) || !Number.isSafeInteger(segment.address + segment.size))) throw new Error(`Invalid ELF segment bounds: ${path}`);
+      segments.push(segment);
     }
     const dynamic = segments.find((s) => s.type === 2);
-    const needed: number[] = [];
+    const needed: number[] = [], rpath: number[] = [], runpath: number[] = [];
     let strings = 0, stringSize = 0;
     if (dynamic) {
-      if (dynamic.size > 1024 * 1024) throw new Error("ELF dynamic table is too large");
+      if (dynamic.size > nativeLimits.dynamicTags * 16) throw new Error("ELF dynamic table is too large");
       const bytes = Buffer.alloc(dynamic.size);
-      await file.read(bytes, 0, bytes.length, dynamic.offset);
+      if ((await file.read(bytes, 0, bytes.length, dynamic.offset)).bytesRead !== bytes.length) throw new Error("Truncated ELF dynamic table");
       for (let i = 0; i + 16 <= bytes.length; i += 16) {
         const tag = Number(bytes.readBigInt64LE(i)), value = Number(bytes.readBigUInt64LE(i + 8));
         if (tag === 0) break;
         if (tag === 1) needed.push(value);
         if (tag === 5) strings = value;
         if (tag === 10) stringSize = value;
+        if (tag === 15) rpath.push(value);
+        if (tag === 29) runpath.push(value);
       }
     }
     const names: string[] = [];
-    if (needed.length) {
-      const segment = segments.find((s) => s.type === 1 && strings >= s.address && strings < s.address + s.size);
-      if (!segment || stringSize <= 0 || stringSize > 16 * 1024 * 1024) throw new Error("Invalid ELF string table");
+    let search: string[] | undefined;
+    // A string table is read for NEEDED as before; RUNPATH/RPATH alone never makes an otherwise accepted file fail.
+    const tableValid = Number.isSafeInteger(strings) && Number.isSafeInteger(stringSize) && stringSize > 0 && stringSize <= nativeLimits.stringTable;
+    // The whole string table, not only its start, must lie inside one file-backed PT_LOAD segment.
+    const segment = tableValid ? segments.find((s) => s.type === 1 && strings >= s.address && strings + stringSize <= s.address + s.size) : undefined;
+    if (needed.length && !segment) throw new Error("Invalid ELF string table");
+    if (segment && (needed.length || rpath.length || runpath.length)) {
       const bytes = Buffer.alloc(stringSize);
       if ((await file.read(bytes, 0, bytes.length, segment.offset + strings - segment.address)).bytesRead !== bytes.length) throw new Error("Truncated ELF string table");
-      for (const start of needed) {
-        const end = bytes.indexOf(0, start);
-        if (start < 0 || start >= bytes.length || end < 0) throw new Error("Invalid ELF dependency name");
-        names.push(bytes.subarray(start, end).toString());
+      // Resolve NEEDED offsets in ascending order, reusing the previous terminator, so the scan stays linear in the table.
+      const terminators = new Map<number, number>();
+      let terminator = -1;
+      for (const start of [...new Set(needed)].sort((a, b) => a - b)) {
+        if (!Number.isSafeInteger(start) || start < 0 || start >= bytes.length) throw new Error("Invalid ELF dependency name");
+        if (terminator < start) terminator = bytes.indexOf(0, start);
+        if (terminator < 0) throw new Error("Invalid ELF dependency name");
+        terminators.set(start, terminator);
+      }
+      for (const start of needed) names.push(bytes.subarray(start, terminators.get(start)).toString());
+      // The GNU loader ignores DT_RPATH when DT_RUNPATH is present. More than one tag of a kind is ambiguous, and an
+      // invalid, unterminated or over-limit value is not consulted (see nativeLimits); the advisory keeps its base-only status.
+      const value = runpath.length ? runpath.length === 1 ? runpath[0] : undefined : rpath.length === 1 ? rpath[0] : undefined;
+      if (value !== undefined && Number.isSafeInteger(value) && value >= 0 && value < bytes.length) {
+        const end = bytes.subarray(value, value + nativeLimits.runpathBytes + 1).indexOf(0);
+        // Fatal decoding: replacement characters could otherwise match a packaged directory literally named U+FFFD.
+        if (end >= 0) try { search = runpathEntries(new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(value, value + end))); } catch { search = undefined; }
       }
     }
-    return { path, architecture: platform.architecture, needed: [...new Set(names)].sort() };
+    return { path, architecture: platform.architecture, needed: [...new Set(names)].sort(), ...(search?.length ? { runpath: search } : {}) };
   } finally { await file.close(); }
 }
 
