@@ -1,7 +1,7 @@
 # Build and publish one application on GitHub Actions.
 # `cache: github` lets the build Action restore and save the managed bunko cache itself, so this
 # workflow needs no actions/cache step; see docs/CI.md#the-github-actions-cache.
-# Setup and build are pinned to the verified v0.12.9 release, including cache and summary support.
+# Setup and build are pinned to the verified v0.12.10 release, including cache and summary support.
 name: Build image
 
 on:
@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: sakajunquality/bunko@217b4f9ded61ce600ac43cfa27f3208579273adc # v0.12.9
+      - uses: sakajunquality/bunko@e86da8e8997755386c48c990d1870e681cdfb966 # v0.12.10
         with:
           bun-version: 1.4.5
           verify-attestation: 'true'
@@ -28,7 +28,7 @@ jobs:
         env:
           GHCR_TOKEN: ${{ github.token }}
         run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-      - uses: sakajunquality/bunko/build@217b4f9ded61ce600ac43cfa27f3208579273adc # v0.12.9
+      - uses: sakajunquality/bunko/build@e86da8e8997755386c48c990d1870e681cdfb966 # v0.12.10
         id: image
         with:
           path: .
