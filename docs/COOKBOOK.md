@@ -40,6 +40,16 @@ Run `npm run build` or `pnpm run build` first, then package a separate runtime d
 
 The [prebuilt application example](../examples/prebuilt/README.md) includes both lockfiles, an esbuild script, static assets, a generated dependency-free runtime manifest, and container checks. It bundles npm dependencies before packaging, so the runtime directory needs no `bun.lock`. Outputs with external runtime dependencies still need bunko's supported dependency preparation and lockfile contract.
 
+## Package a host-built node_modules tree
+
+When the build output must keep its traced `node_modules` (a Next.js `output: "standalone"` directory, or `pnpm deploy --prod` output), opt in to packaging it as supplied:
+
+```json
+{ "bunko": { "mode": "source", "depsSource": "vendored", "entrypoint": "apps/web/server.js", "base": "oven/bun:1.3.13-slim", "nativeRequired": ["sharp"] } }
+```
+
+A native addon such as sharp's Linux companion requires an explicit `base` with its shared libraries; the default distroless base is refused. Build from the standalone directory with every target platform, for example `bunko build ./standalone --platform linux/amd64,linux/arm64 --push=false --oci-layout ./image --report report.json`. No install runs and `bun.lock` is ignored. Check `images[].vendored` in the report for omitted packages and native companion resolution, then run each native dependency in the final image on every platform. The dependencies are host-supplied and not lock-verified; see [vendored dependencies](SOURCE_MODE.md#vendored-dependencies) for the capture rules and the pnpm/Next.js tracing checklist.
+
 ## Add fonts and verify the renderer
 
 Vendor fonts and their licenses in a dedicated context:

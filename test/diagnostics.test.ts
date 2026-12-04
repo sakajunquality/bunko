@@ -47,7 +47,7 @@ const fixtureTarget: DiagnosticTarget = {
   assetInputs: { entries: 1, contexts: ["data"], external: 0 },
   name: "api", path: "services/api", entrypoint: "src/server.ts", mode: "bundle",
   platforms: [{ os: "linux", architecture: "amd64" }, { os: "linux", architecture: "arm64", variant: "v8" }],
-  dependencyStrategy: "closure", external: ["sharp"], base: "oven/bun:1.4.2-distroless",
+  dependencyStrategy: "closure", depsSource: "install", vendored: undefined, external: ["sharp"], base: "oven/bun:1.4.2-distroless",
   user: "65532:65532", ports: [8080, 9090], workdir: "/app",
   runtimePath: "/usr/local/bin/bun", runtimeInjection: "release", assets: ["db"], runtimeCertificateCount: 1, runtimeSystemCaTrust: false, explicitAssetsOverrideGitignore: false,
   assetExcludes: ["db/tmp"], assetMode: 0o644,

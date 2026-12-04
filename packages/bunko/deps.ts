@@ -22,7 +22,8 @@ import type { Toolchain } from "./toolchain.ts";
 
 const dependencyFields = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"] as const;
 export interface DependencyPlan { npmCertificate?: NpmCertificate; installPolicy?: InstallPolicy; manifest: Record<string, unknown>; workspace?: Workspace; workspaceSources?: Record<string, string>; lock?: Record<string, unknown>; npmrc?: string; registry: string; resolution: Record<string, string>; patches: Record<string, string> }
-export interface InventoryEntry { path: string; name: string; version: string; license?: string; ignoredInstallScripts?: string[] }
+/** `origin: "vendored"` marks self-reported package.json metadata from a host-supplied tree that no lockfile verifies. */
+export interface InventoryEntry { path: string; name: string; version: string; license?: string; ignoredInstallScripts?: string[]; origin?: "vendored" }
 export interface NativeBinary { path: string; architecture: string; needed: string[] }
 export interface OmittedAddon { path: string; reason: "foreign-format" | "foreign-architecture" }
 
@@ -58,8 +59,15 @@ export async function classifyAddon(path: string, platform: Platform): Promise<{
 /** Records packaged and omitted `.node` files per package; a package that ships addons but none for the target still fails. */
 export class AddonLedger {
   private readonly packages = new Map<string, { kept: number; omitted: OmittedAddon[] }>();
-  constructor(private readonly platform: Platform, private readonly root: string) {}
+  /** `owner` maps an addon path to its owning package path; without it the nearest named package.json owns the addon. */
+  constructor(private readonly platform: Platform, private readonly root: string, private readonly owner?: (path: string) => string) {}
   private async entry(file: string, path: string) {
+    if (this.owner) {
+      const key = this.owner(path);
+      let record = this.packages.get(key);
+      if (!record) { record = { kept: 0, omitted: [] }; this.packages.set(key, record); }
+      return record;
+    }
     // Unnamed package.json files only establish module scope, not package ownership.
     // Never consult manifests outside the frozen runtime tree.
     let directory = dirname(file), depth = 0;

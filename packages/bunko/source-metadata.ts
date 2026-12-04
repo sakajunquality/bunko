@@ -26,7 +26,8 @@ async function inCheckout(directory: string): Promise<boolean> {
 }
 
 /** Optional Git metadata must never claim a clean tree when status could not be read. */
-export async function gitLabels(directory: string, log?: (message: string) => void, executable = Bun.which("git")): Promise<Record<string, string>> {
+/** `ignored` names project-relative inputs the build does not read, so their changes do not mark the tree dirty. */
+export async function gitLabels(directory: string, log?: (message: string) => void, executable = Bun.which("git"), ignored: string[] = []): Promise<Record<string, string>> {
   if (!await inCheckout(directory)) return {};
   const warn = () => log?.("Git metadata is incomplete; check repository ownership and Git safe.directory configuration, or use --git-metadata=false.\n");
   if (!executable) { warn(); return {}; }
@@ -52,7 +53,7 @@ export async function gitLabels(directory: string, log?: (message: string) => vo
   const safeStatus = configNames !== undefined && index !== undefined
     && !configNames.split("\0").some((name) => /^filter\..*\.(clean|process)$/.test(name))
     && !index.split("\0").some((entry) => entry.startsWith("160000 "));
-  const status = safeStatus ? await run(["status", "--porcelain", "--untracked-files=normal"]) : undefined;
+  const status = safeStatus ? await run(["status", "--porcelain", "--untracked-files=normal", ...ignored.length ? ["--", ":/", ...ignored.map((path) => `:(exclude,literal)${path}`)] : []]) : undefined;
   if (status === undefined) warn(); else result["org.bunko.git.dirty"] = String(Boolean(status));
   const remote = await run(["remote", "get-url", "origin"]), source = remote ? sourceURL(remote) : undefined;
   if (source) result["org.opencontainers.image.source"] = source;

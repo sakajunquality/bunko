@@ -31,6 +31,7 @@ export async function closureReport(options: BuildOptions): Promise<ClosureRepor
   const sharedDeps = options.sharedDeps ?? rootConfig?.sharedDeps === true;
   options = { ...options, sharedDeps };
   const projects = await Promise.all(discovery.targets.map((pkg) => loadProject({ ...options, path: join(discovery.directory, pkg.path) }, discovery.workspace)));
+  if (projects.some((project) => project.depsSource === "vendored")) throw new Error("why and closure-info describe an installed dependency closure; depsSource vendored packages a host-supplied node_modules tree instead");
   assertSharedClosure(projects, sharedDeps, Boolean(discovery.workspace));
   const platform = projects[0]!.platform;
   if (projects.some((project) => project.platforms.length !== 1 || project.platform.os !== platform.os || project.platform.architecture !== platform.architecture)) {

@@ -1,6 +1,6 @@
 # Run Bun-built applications on Node
 
-Set `runtime.kind: "node"` to use Bun's build toolchain and run the resulting image with Node. Bun remains the default. Dependency installation still uses Bun's isolated linker and `bun.lock`; npm/pnpm lockfiles are not consumed. Dependency-free projects need no lockfile.
+Set `runtime.kind: "node"` to use Bun's build toolchain and run the resulting image with Node. Bun remains the default. Dependency installation still uses Bun's isolated linker and `bun.lock`; npm/pnpm lockfiles are not consumed. Dependency-free projects need no lockfile. A source-mode target can instead package an npm/pnpm `node_modules` tree as supplied with [`depsSource: "vendored"`](SOURCE_MODE.md#vendored-dependencies); the Node runtime guard then also scans the reachable vendored dependency code.
 
 ```json
 {

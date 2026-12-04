@@ -23,7 +23,8 @@ export async function requiredInputs(root: string, projects: Project[], excluded
   const gitIgnored = projects.some((project) => project.mode === "source") ? gitSourceIgnore(root) : undefined;
   const isIgnored = (path: string) => path.split("/").some((_, i, parts) => ignored(parts.slice(0, i + 1).join("/")));
   const omitted = (path: string) => path.split("/").some((part) => sourceOmissions.has(part) || part.startsWith(".env")) || [...excluded, ...assetExclusions].some((p) => join(root, path) === p || join(root, path).startsWith(`${p}/`));
-  const required = new Set<string>(["package.json", "bun.lock", "tsconfig.json", "jsconfig.json"]);
+  // A vendored target installs nothing, so its lock is not an input (and is excluded from the snapshot).
+  const required = new Set<string>(["package.json", ...projects.some((project) => project.depsSource === "vendored") ? [] : ["bun.lock"], "tsconfig.json", "jsconfig.json"]);
   for (const project of projects) {
     for (const entry of Object.values(project.entrypoints ?? { default: project.entrypoint })) required.add(join(project.targetPath, entry));
     for (const name of ["tsconfig.json", "jsconfig.json"]) required.add(join(project.targetPath, name));
@@ -31,6 +32,9 @@ export async function requiredInputs(root: string, projects: Project[], excluded
     const excludeAsset = assetExcluder(project.assetExcludes);
     async function asset(path: string) {
       if (filesystemMetadata(path)) return;
+      // Dependencies inside a selected tree (such as .next/node_modules) are captured by the vendored policy,
+      // where .bunkoignore and fixed exclusions omit entries instead of failing a required input.
+      if (project.depsSource === "vendored" && path.split("/").includes("node_modules")) return;
       if (excludeAsset(relative(project.targetPath || ".", path))) {
         if (project.mode === "source" && [...required].some((input) => input === path || input.startsWith(`${path}/`))) throw new Error(`Asset exclusion overlaps a required source input: ${path}`);
         assetExclusions.push(join(root, path)); return;
@@ -43,11 +47,18 @@ export async function requiredInputs(root: string, projects: Project[], excluded
       else if (!info.isFile()) throw new Error(`Unsupported asset file type: ${path}`);
     }
     for (const pattern of project.assets) {
-      let matched = false;
-      for await (const path of new Bun.Glob(pattern).scan({ cwd: join(root, project.targetPath), dot: true, onlyFiles: false, followSymlinks: false })) { if (filesystemMetadata(path)) continue; matched = true; await asset(join(project.targetPath, path)); }
+      let matched = false, firstParty = false;
+      for await (const path of new Bun.Glob(pattern).scan({ cwd: join(root, project.targetPath), dot: true, onlyFiles: false, followSymlinks: false })) {
+        if (filesystemMetadata(path)) continue;
+        matched = true; firstParty ||= !join(project.targetPath, path).split("/").includes("node_modules");
+        await asset(join(project.targetPath, path));
+      }
       if (!matched) throw new Error(`Asset pattern matched no files: ${pattern}`);
+      // The vendored policy already packages every node_modules path; an asset cannot select dependency entries on its own.
+      if (project.depsSource === "vendored" && !firstParty) throw new Error(`Asset pattern selects only node_modules paths: ${pattern}; depsSource vendored packages dependencies through the vendored dependency policy, remove the pattern`);
     }
-    for (const pkg of project.workspace?.packages ?? [{ manifest: JSON.parse(project.manifestText) }]) {
+    // Patch files are install inputs; a vendored target installs nothing, so they are not required.
+    if (project.depsSource !== "vendored") for (const pkg of project.workspace?.packages ?? [{ manifest: JSON.parse(project.manifestText) }]) {
       for (const patch of Object.values(pkg.manifest.patchedDependencies ?? {})) if (typeof patch === "string") required.add(patch);
     }
   }

@@ -96,6 +96,10 @@ BUNKO_UNUSED_ACKNOWLEDGEMENT deps.acknowledgedImports: @babel/core -> @babel/pre
 
 Targets sharing one closure contribute the union of their lists. Acknowledgement adds no reporting-policy input to cache or plan keys, and findings replayed from a cached closure plan are filtered exactly like freshly projected ones. Normal source and layer identities still cover file bytes: editing package.json can invalidate application caching, and changes to a workspace package actually included in a dependency layer still change that layer. Stored closure-plan findings remain unfiltered for replay and auditing. Under `off` nothing is scanned, so neither line appears.
 
+## Dependency source
+
+`bunko.depsSource` (or `--deps-source`) selects how runtime dependencies enter the image. `install` (default) performs bunko's frozen Linux install from `bun.lock`. `vendored` packages the host-supplied `node_modules` tree of a standalone source-mode target as supplied, without a lockfile, and marks the image, report, SBOM and provenance accordingly. `bunko.nativeRequired` lists exact package names whose packaged instances must resolve a platform-constrained optional dependency on every target platform; it requires `vendored`. Both keys apply only to standalone (non-workspace) targets: set them in the target's own `package.json`; a workspace root's `bunko.defaults` rejects them. `vendored` rejects bundle/compile mode, closure strategy, `sharedDeps`, prepared dependency artifacts, `--supply-chain-policy ci`, `deps.allowIgnoredScripts`, `deps.undeclaredImports` and `deps.acknowledgedImports`. See [vendored dependencies](SOURCE_MODE.md#vendored-dependencies) and the [specification](SPEC.md#vendored-dependency-source).
+
 ## Bun runtime arguments
 
 `bunko.runtime.args` is an array of arguments placed after the Bun executable and before the entry script. Use it for runtime flags such as `--smol` or runtime export conditions. Repeat `--runtime-arg=VALUE` to replace that array for an invocation; using `=` allows values beginning with `--`.

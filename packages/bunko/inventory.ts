@@ -4,3 +4,13 @@ const licenses = new Set(["MIT", "Apache-2.0", "ISC", "BSD-2-Clause", "BSD-3-Cla
 export function packageLicense(value: unknown): string | undefined {
   return typeof value === "string" && licenses.has(value) ? value : undefined;
 }
+
+/**
+ * A declared SPDX license: a known identifier, or the conjunction of distinct known identifiers that
+ * vendored instances of one name@version declare (the collapsed package contains code under each).
+ */
+export function declaredLicense(value: unknown): string | undefined {
+  if (typeof value !== "string") return;
+  const parts = value.split(" AND ");
+  return parts.length > 1 && parts.every((part) => !part.includes(" ") && licenses.has(part)) && new Set(parts).size === parts.length ? value : packageLicense(value);
+}

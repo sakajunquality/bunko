@@ -23,7 +23,10 @@ const rows: Row[] = [
     target.defaultEntrypoint && `default ${target.defaultEntrypoint}`]) },
   { label: "Platforms", keys: ["platforms"], value: (target) => platforms(target.platforms) },
   { label: "Base", keys: ["base"], value: (target) => target.base },
-  { label: "Dependencies", keys: ["dependencyStrategy", "lockfileVersion"], value: (target) => join([target.dependencyStrategy, target.lockfileVersion === undefined ? "no lockfile" : `bun.lock version ${target.lockfileVersion}`]) },
+  { label: "Dependencies", keys: ["dependencyStrategy", "depsSource", "lockfileVersion"], value: (target) => target.depsSource === "vendored" ? join(["vendored (host-supplied node_modules, not lock-verified)", target.dependencyStrategy]) : join([target.dependencyStrategy, target.lockfileVersion === undefined ? "no lockfile" : `bun.lock version ${target.lockfileVersion}`]) },
+  { label: "Vendored", keys: ["vendored"], value: (target) => target.vendored && join([
+    target.vendored.nativeRequired.length ? `nativeRequired ${target.vendored.nativeRequired.join(", ")}` : "native completeness unchecked",
+    target.vendored.ignoredInputs.length ? `ignored ${target.vendored.ignoredInputs.join(", ")}` : undefined, "undeclared-import and module-location analysis not performed"]) },
   { label: "External", keys: ["external"], value: (target) => list(target.external) },
   { label: "Assets", keys: ["assets", "assetExcludes", "assetMode", "explicitAssetsOverrideGitignore"], value: (target) => join([
     list(target.assets), target.explicitAssetsOverrideGitignore ? "explicit assets override .gitignore" : undefined, target.assetExcludes.length ? `excludes ${target.assetExcludes.join(", ")}` : undefined,

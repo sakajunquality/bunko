@@ -97,7 +97,7 @@ Workspace declarations accept positive relative globs as an array or a `workspac
 
 ## npm dependencies and native addons
 
-Already building with npm or pnpm? The [prebuilt application example](examples/prebuilt/README.md) runs the existing package-manager build first, then uses bunko's source mode to package only the generated JavaScript and static assets. The resulting image runs with Bun.
+Already building with npm or pnpm? The [prebuilt application example](examples/prebuilt/README.md) runs the existing package-manager build first, then uses bunko's source mode to package only the generated JavaScript and static assets. The resulting image runs with Bun. When that output must keep its traced `node_modules` tree (for example a Next.js standalone build from a pnpm workspace), source mode can package it as supplied with the opt-in [`depsSource: "vendored"`](docs/SOURCE_MODE.md#vendored-dependencies); the image is then marked as carrying host-supplied, lock-unverified dependencies.
 
 Ordinary JavaScript dependencies are bundled. Declare packages that must remain at runtime in `package.json.bunko.external`. Projects with dependencies need a consistent text `bun.lock`. bunko performs frozen installs in temporary directories instead of using the checkout's `node_modules`. Install scripts never run.
 

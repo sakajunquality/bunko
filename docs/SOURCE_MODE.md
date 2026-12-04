@@ -9,7 +9,7 @@ bunko build . --mode source --base oven/bun:1.3.13-slim \
 
 JavaScript/TypeScript files retain their names and relative positions. Dynamic imports, `import.meta.url`, CommonJS module locations and adjacent runtime data therefore resolve against the original source layout inside the image. TypeScript is transpiled by Bun at runtime. Package manifests and supported configuration files remain available. No bundling, minification, define substitution or source-map generation is performed; explicit bundler settings and invocation defines are rejected. Macros remain unsupported.
 
-This mode packages the selected application context, not only statically reachable modules. Fixed exclusions include `.env*`, host `node_modules`, Git metadata, `.npmrc`, `.docker`, `.aws`, `.config`, tool output/cache directories and explicitly excluded trust inputs. These rules do not identify every possible credential. Use `.bunkoignore` to reduce the source context, and keep runtime-imported packages in production dependencies. Development dependencies are not installed into the image. Bun starts with `--no-install` so missing runtime packages do not trigger automatic downloads.
+This mode packages the selected application context, not only statically reachable modules. Fixed exclusions include `.env*`, host `node_modules` (unless [vendored dependencies](#vendored-dependencies) are selected), Git metadata, `.npmrc`, `.docker`, `.aws`, `.config`, tool output/cache directories and explicitly excluded trust inputs. These rules do not identify every possible credential. Use `.bunkoignore` to reduce the source context, and keep runtime-imported packages in production dependencies. Development dependencies are not installed into the image. Bun starts with `--no-install` so missing runtime packages do not trigger automatic downloads.
 
 Builds after rc.4 add fixed exclusions for `.ssh`, `.kube`, `.gnupg`, `.netrc`, `.terraform`, `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`, `terraform.tfstate`, and `terraform.tfstate.backup` in all modes. Source mode additionally applies root and nested `.gitignore` rules. Git is not required: matching uses project-local patterns, including negation and directory rules, with case-sensitive paths. Global Git excludes, `.git/info/exclude`, and tracked-file state are not consulted. An excluded parent cannot be restored by a nested ignore file. `.bunkoignore` and fixed exclusions remain authoritative. Bundle/compile snapshots retain their existing `.bunkoignore` behavior.
 
@@ -24,6 +24,48 @@ Named entrypoints preserve their original extensions and paths. As with bundle m
 Configured source assets are already present at their original paths and are not packed twice. Explicit asset patterns are still checked; named external asset mappings remain a separate layer with collision checks. Source exclusions also apply to runtime data, so excluded required inputs cannot be restored implicitly. Installed native dependencies retain the target-platform checks and require an appropriate explicit base. This mode does not install system packages or certify every file in application source for ABI compatibility.
 
 Runtime injection can supply a verified Bun runtime to an explicit compatible base in source mode. Offline source builds can repackage changed source when their production dependency layer and runtime inputs are already available locally, because no build-time dependency installation is needed. A missing dependency layer still fails before attempting an offline install.
+
+## Vendored dependencies
+
+`"depsSource": "vendored"` (or `--deps-source vendored`) packages a `node_modules` tree that the host build already produced, instead of installing from `bun.lock`. It suits npm or pnpm builds whose runtime output includes a traced dependency tree, such as `pnpm deploy --prod` output or a Next.js `output: "standalone"` directory. It is opt-in because it crosses bunko's dependency trust boundary: the dependency bytes come from the host build, no lockfile verifies them, and the operator is responsible for how the tree was produced and must not modify it while a build runs. The [specification](SPEC.md#vendored-dependency-source) is normative.
+
+```json
+{
+  "name": "web-image",
+  "bunko": {
+    "mode": "source",
+    "depsSource": "vendored",
+    "entrypoint": "apps/web/server.js",
+    "base": "node:24-bookworm-slim",
+    "runtime": { "kind": "node", "node": "24" },
+    "platforms": ["linux/amd64", "linux/arm64"],
+    "nativeRequired": ["sharp"]
+  }
+}
+```
+
+What changes in this mode:
+
+- No install runs. The root `bun.lock` and `bunfig.toml` are ignored and excluded from the snapshot and the image, changing them does not mark a Git checkout dirty, `patchedDependencies` files are not required, dependency specifiers in `package.json` are not resolved, and npm/bunfig install settings, `NODE_EXTRA_CA_CERTS`/`SSL_CERT_FILE` and the install cache are not read; `--install-cache` with a vendored target is an error.
+- `node_modules` directories at any depth are packaged. Other fixed exclusions (`.env*`, `.npmrc`, `.git`, credential names) still apply inside them, and `.bunkoignore` applies; `.gitignore` rules do not apply below `node_modules`.
+- Symlinks are allowed only inside `node_modules` and only when their resolved target is also inside a `node_modules` directory of the input. They are stored as relative links. Links to workspace packages, links leaving the input root, cycles and links to excluded paths fail; a dangling hoist link to an untraced package is dropped and reported.
+- Paths below `node_modules` go to the deps layer and everything else to the application layer, so a dependency-only change reuses the application layer.
+- A package is a directory at `node_modules/<name>` or `node_modules/@scope/<name>`, at any depth (nested `node_modules` and the pnpm store included). A `package.json` there must be a regular file (not a link or directory) with readable JSON and string or string-array `os`/`cpu`/`libc` fields; other `package.json` files inside a package are ordinary files.
+- For each platform, packages whose `os`/`cpu`/`libc` exclude it are dropped with the links pointing at them, including links to directories that became empty (for example `current -> prebuilds/linux-arm64`). Any remaining Mach-O, Windows PE or other-architecture ELF file fails the build, in dependencies and first-party files alike; multi-prebuild `.node` packages keep only the target's build.
+- Below `node_modules`, only complete private-key blocks fail the secret scan, not the bare PEM marker that PEM-parsing libraries contain.
+- Undeclared-import and module-location analysis are not performed for the supplied tree. The image is labelled `org.bunko.dependencies.origin=vendored`, and the report, SBOM and provenance mark the dependencies as vendored and not lock-verified.
+
+`nativeRequired` names packages whose native companion must be present. For every packaged instance, bunko resolves its platform-constrained `optionalDependencies` through the packaged links and fails when none resolves for a target platform. That is a resolution check only. It does not show that the native code loads or that every companion file and shared library exists, so always run each native dependency in the final image on every platform.
+
+### Next.js standalone output from a pnpm workspace
+
+1. Set `outputFileTracingRoot` to the workspace root, so the traced tree contains the hoisted `node_modules/.pnpm` store and every link stays inside the standalone directory. Bunko rejects links that leave the input root.
+2. Make the trace include every target architecture's optional native packages, not only the build host's. For pnpm, list the target platforms in `supportedArchitectures` (for example `os: ["linux"]`, `cpu: ["x64", "arm64"]`, `libc: ["glibc", "musl"]`) before installing. When the host build itself loads native packages (for example image optimization during `next build` on macOS), include `current` alongside the Linux targets (`os: ["current", "linux"]`, `cpu: ["current", "x64", "arm64"]`, `libc: ["current", "glibc", "musl"]`); the platform filter then omits the host's own packages from each Linux image. Alternatively, run the host build on Linux. For Next.js, add the per-platform packages to `outputFileTracingIncludes` because the tracer follows only the files the host build loads. Some packages keep per-platform prebuilds inside one package directory; include those directories too.
+3. Write a bunko runtime `package.json` at the root of the standalone directory with `mode: "source"`, `depsSource: "vendored"` and the server entrypoint, for example `apps/web/server.js`. Copy `public` and `.next/static` into the standalone tree as Next.js documents. `.gitignore` never hides anything below `node_modules`, so traced links in an ignored `.next/node_modules` are packaged either way, but it does hide first-party output: if a `.gitignore` in the copied tree ignores `.next`, select it with `"assets": ["apps/web/.next"]` to package its other files. Do not select individual `node_modules` paths as assets; that is an error.
+4. Declare native packages in `nativeRequired`. A tree with a Linux native addon needs an explicit `base` that provides the addon's shared libraries (bunko refuses native dependencies on the default distroless base); the official `node:24-bookworm-slim` image above is one, and its Node path is inferred, while a custom Node base also needs `runtime.nodePath`. Then build: `bunko build path/to/standalone --platform linux/amd64,linux/arm64 --push=false --oci-layout ./image` (or `--repo <registry>/<name>` to publish).
+5. Run a real operation of each native dependency, such as decoding one image with an image-processing package, in the final image for every platform before promoting it.
+
+`--verify-deterministic` confirms that packaging one captured tree is deterministic. `--reproducible` describes byte reproducibility of the image, not the ability to recreate the dependency tree; keep the host build that produced the tree reproducible separately.
 
 ## Runtime validation
 

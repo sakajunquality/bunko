@@ -7,6 +7,8 @@ const maps = ["env", "labels", "annotations", "build", "runtime", "deps", "toolc
 export function workspaceDefaults(config: Record<string, unknown>, rootConfig?: unknown, isRoot = false): Record<string, unknown> {
   if (config.defaults !== undefined && !isRoot) throw new Error("bunko.defaults is only supported at a workspace root");
   const root = object(rootConfig ?? {}, "Workspace bunko"), defaults = object(root.defaults ?? {}, "bunko.defaults");
+  // Vendored dependencies require a standalone target, so no workspace member can use these keys.
+  for (const key of ["depsSource", "nativeRequired"]) if (defaults[key] !== undefined) throw new Error(`bunko.defaults.${key} is not supported: depsSource vendored and nativeRequired apply only to standalone (non-workspace) targets`);
   if (Object.keys(defaults).some((key) => !allowed.has(key))) throw new Error("Unsupported workspace default option");
   const { defaults: _defaults, ...member } = config;
   const result = { ...defaults, ...member };
