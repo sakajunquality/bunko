@@ -21,6 +21,7 @@ import { mapFiles } from "./concurrency.ts";
 import { boundedMap } from "../oci/concurrency.ts";
 import { archivePath, assertArchiveEntries, type TarEntry } from "../oci/tar.ts";
 import type { InventoryEntry, NativeBinary } from "./deps.ts";
+import { assertNativeMetadata } from "./native-metadata.ts";
 import type { ClosurePackage } from "./closure.ts";
 import type { UndeclaredImport } from "./undeclared-imports.ts";
 
@@ -32,7 +33,8 @@ const emptyLayerMedia = "application/vnd.oci.empty.v1+json";
 const artifactMedia = "application/vnd.bunko.cache.v1";
 /** Bump when tar normalization or gzip bytes change, not for a CLI release. */
 export const packFormat = "tar-gzip-v4";
-export const cachePolicies = { assets: "assets-v1", runtime: "runtime-v1", deps: "deps-v1" } as const;
+/** deps-v2: native inventory records DT_RUNPATH/DT_RPATH, which deps-v1 records lack. */
+export const cachePolicies = { assets: "assets-v1", runtime: "runtime-v1", deps: "deps-v2" } as const;
 export const cacheWriter = { bunko: packageMetadata.version, bun: Bun.version, revision: Bun.revision };
 type CacheWriter = typeof cacheWriter;
 function writerMetadata(input: unknown): CacheWriter | undefined {
@@ -201,9 +203,13 @@ export class CacheDriver {
       const pkg = object(item, "Cache inventory");
       if (![pkg.path, pkg.name, pkg.version].every((v) => typeof v === "string")) throw new Error("Invalid cache inventory");
     }
+    // Bounded like layer inspection (200,000 entries); real inventories hold far fewer native files.
+    if (value.native.length > 200_000) throw new Error("Invalid cache native inventory");
     for (const item of value.native) {
       const binary = object(item, "Cache native inventory");
-      if (typeof binary.path !== "string" || !["amd64", "arm64"].includes(String(binary.architecture)) || !Array.isArray(binary.needed) || !binary.needed.every((n) => typeof n === "string")) throw new Error("Invalid cache native inventory");
+      if (!["amd64", "arm64"].includes(String(binary.architecture))) throw new Error("Invalid cache native inventory");
+      // Cache records bypass ELF parsing, so they are held to the same bounds.
+      assertNativeMetadata(binary, "cache native inventory");
     }
     if (kind === "app") {
       const app = object(value.application, "Application cache"), destination = value.destination;

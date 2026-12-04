@@ -168,7 +168,7 @@ bunko check-base --base oven/bun:1.4.2-distroless --platform linux/amd64 \
   --requirements-report ./image-report.json
 ```
 
-The capability report lists CA paths, fonts/fontconfig, shells, the declared user/workdir and shared-library candidates. `missingFromBase` names a required library and the native file that requires it. It does not prove a runtime failure: application layers may supply libraries; a present filename does not prove loader visibility, architecture or ABI compatibility. `check-base --run` executes Bun's revision probe, not every application addon. Run the actual native workload too.
+The capability report lists CA paths, fonts/fontconfig, shells, the declared user/workdir and shared-library candidates. `missingFromBase` names a required library and the native file that requires it. It does not prove a runtime failure: libraries that application layers supply through the addon's RUNPATH/RPATH are reported as `provided-by-application` instead, but other application-supplied libraries are not detected; a present filename does not prove loader visibility, architecture or ABI compatibility. `check-base --run` executes Bun's revision probe, not every application addon. Run the actual native workload too.
 
 A shell-free base cannot execute `sh -c`; invoke an executable directly. No CA store or fonts can be acceptable when the application does not use them. A missing `libgcc_s` or `libstdc++` may require a different/custom base; Bunko does not install operating-system packages. [Base diagnostics](BASE_CAPABILITIES.md), [runtime contracts](APPLICATION_COMPATIBILITY.md).
 

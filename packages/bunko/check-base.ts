@@ -4,6 +4,7 @@ import { spawn, cleanupSpawn, mkdtemp } from "../runtime/invocation.ts";
 import { runtimeLibc, assertBaseLibc } from "./libc.ts";
 import { baseCapabilities } from "./base-capabilities.ts";
 import type { NativeBinary } from "./deps.ts";
+import { nativeLimits, nativeString } from "./native-metadata.ts";
 import { downloadRuntime, type InjectedRuntime } from "./runtime-download.ts";
 import { baseFilesystem, injectedLayer } from "./runtime-layer.ts";
 import { assembleImage } from "../oci/image.ts";
@@ -110,8 +111,10 @@ async function reportRequirements(path: string): Promise<Map<string, NativeBinar
       if (!result.has(image.platform.architecture)) result.set(image.platform.architecture, []);
       if (!Array.isArray(image.native)) throw new Error("Requirements report has no native inventory");
       for (const item of image.native) {
-        if (!item || item.architecture !== image.platform.architecture || typeof item.path !== "string" || !item.path || item.path.length > 4096 || /[\x00-\x1f\x7f]/.test(item.path)
-          || !Array.isArray(item.needed) || item.needed.length > 1024 || !item.needed.every((name: unknown) => typeof name === "string" && name.length > 0 && name.length < 4096 && !/[\x00-\x1f\x7f]/.test(name))) throw new Error("Invalid native requirements in report");
+        // Lengths are UTF-8 bytes, shared with the ELF parser and cache validation (native-metadata.ts).
+        const valid = (value: unknown, limit: number) => nativeString(value, limit) && !/[\x00-\x1f\x7f]/.test(value);
+        if (!item || item.architecture !== image.platform.architecture || !valid(item.path, nativeLimits.path)
+          || !Array.isArray(item.needed) || item.needed.length > 1024 || !item.needed.every((name: unknown) => valid(name, nativeLimits.name))) throw new Error("Invalid native requirements in report");
         result.get(item.architecture)!.push({ path: item.path, architecture: item.architecture, needed: item.needed });
         if (++count > 10000) throw new Error("Too many native requirements");
       }
