@@ -83,6 +83,9 @@ inputs:
   deps-source:
     description: 'Dependency source: install or vendored; requires bunko >=0.12.8 (empty uses package configuration)'
     default: ''
+  git-metadata-from:
+    description: 'Read Git labels from this checkout instead of path, for inputs staged outside the repository; requires bunko >=0.12.11'
+    default: ''
   install-cache:
     description: 'Bun package download cache directory, separate from cache-dir'
     default: ''
@@ -219,6 +222,7 @@ runs:
         BUNKO_INPUT_ASSET_CONTEXTS: ${{ inputs.asset-contexts }}
         BUNKO_INPUT_DEPS_STRATEGY: ${{ inputs.deps-strategy }}
         BUNKO_INPUT_DEPS_SOURCE: ${{ inputs.deps-source }}
+        BUNKO_INPUT_GIT_METADATA_FROM: ${{ inputs.git-metadata-from }}
         BUNKO_INPUT_INSTALL_CACHE: ${{ inputs.install-cache }}
         BUNKO_INPUT_BARE: ${{ inputs.bare }}
         BUNKO_INPUT_IMAGE_USER: ${{ inputs.image-user }}

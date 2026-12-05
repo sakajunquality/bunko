@@ -160,6 +160,7 @@ Options:
   --reproducible            Require a digest-pinned base or local base layout
   --verify-deterministic   Build twice independently, bypassing layer cache
   --git-metadata=false     Omit automatic Git labels and Git-derived tags
+  --git-metadata-from <dir>  Read Git labels from this checkout instead of the input
   --no-index               Produce one manifest (single platform only)
   --jobs <count>          Concurrent target builds, 1–32 (default: 1 or BUNKO_JOBS)
   --mode <mode>           bundle (default) or compile (Linux executable)
@@ -341,6 +342,7 @@ export async function main(argv: string[]): Promise<number> {
       reproducible: { type: "boolean" },
       "verify-deterministic": { type: "boolean" },
       "git-metadata": { type: "boolean", default: true },
+      "git-metadata-from": { type: "string" },
       index: { type: "boolean", default: true },
       report: { type: "string" },
     } as const;
@@ -538,7 +540,7 @@ export async function main(argv: string[]): Promise<number> {
       baseLayout: values["base-layout"], platform: values.platform,
       bunPath: values["bun-path"], report: values.report,
       reproducible: values.reproducible, verifyDeterministic: values["verify-deterministic"],
-      gitMetadata: values["git-metadata"], noIndex: !values.index,
+      gitMetadata: values["git-metadata"], gitMetadataFrom: values["git-metadata-from"], noIndex: !values.index,
       progress: values.progress === "json" ? (event) => { process.stderr.write(JSON.stringify(event) + "\n"); } : undefined,
       log: (message) => process.stderr.write(values.progress === "json" ? JSON.stringify({ schemaVersion: 1, type: "log", message }) + "\n" : message),
     };

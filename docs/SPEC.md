@@ -46,6 +46,7 @@ bunko version
 | `--reproducible` | Require an explicit base digest or local base layout. |
 | `--verify-deterministic` | Bypass layer caches and compare two staging builds. |
 | `--git-metadata=false` | Omit automatic Git labels and Git-derived tags. |
+| `--git-metadata-from DIR` | Read Git labels and the Git-derived tag from the checkout containing `DIR` (after resolving links) instead of the input directory. The dirty flag covers that whole checkout. Fails when `DIR` is not inside a readable Git checkout, and cannot be combined with `--git-metadata=false`, even when no target is built. |
 | `--no-index` | Use a single manifest as the image root. |
 | `--report FILE` | JSON results; replaces an existing Bunko report (regular file) atomically, rejects directories/symlinks and paths within the exported layout. |
 | `--format json\|text` | `check-config`/`doctor` output selection; defaults to text on a terminal and JSON otherwise. |

@@ -827,6 +827,28 @@ test("changing only the ignored root install inputs leaves a clean checkout clea
   expect((await labels("first-party"))["org.bunko.git.dirty"]).toBe("true");
 });
 
+test("a staged tree outside the repository takes its Git labels and tag from --git-metadata-from", async () => {
+  const directory = await root(), source = await fixture(directory), base = await baseLayout(join(directory, "base")), checkout = join(directory, "checkout");
+  await mkdir(join(checkout, "apps"), { recursive: true }); await file(join(checkout, "apps/readme.txt"), "repository\n");
+  const git = (...args: string[]) => command(["git", "-C", checkout, "-c", "user.name=bunko-test", "-c", "user.email=bunko-test@example.test", "-c", "commit.gpgsign=false", ...args]);
+  await git("init", "-q"); await git("remote", "add", "origin", "https://user:SECRET@git.example/example/service.git"); await git("add", "-A"); await git("commit", "-q", "-m", "fixture");
+  const revision = (await new Response(Bun.spawn(["git", "-C", checkout, "rev-parse", "HEAD"], { stdout: "pipe" }).stdout).text()).trim();
+  const labels = async (result: BuildResult) => (await readJSON<{ config: { Labels: Record<string, string> } }>(result.layout!, result.config)).config.Labels;
+  expect((await labels(await build({ ...options(source, base, directory, "unlabelled"), gitMetadata: true })))["org.opencontainers.image.revision"]).toBeUndefined();
+  const result = await build({ ...options(source, base, directory, "labelled"), gitMetadata: true, gitMetadataFrom: join(checkout, "apps"), report: join(directory, "report.json") });
+  expect(await labels(result)).toMatchObject({ "org.opencontainers.image.revision": revision, "org.opencontainers.image.source": "https://git.example/example/service", "org.bunko.git.dirty": "false" });
+  expect(JSON.stringify(await labels(result))).not.toContain("SECRET");
+  await writeFile(join(checkout, "apps/readme.txt"), "changed\n");
+  expect((await labels(await build({ ...options(source, base, directory, "dirty"), gitMetadata: true, gitMetadataFrom: checkout })))["org.bunko.git.dirty"]).toBe("true");
+  await expect(build({ ...options(source, base, directory, "outside"), gitMetadata: true, gitMetadataFrom: source })).rejects.toThrow("--git-metadata-from must name a directory inside a Git checkout");
+  // A link into the checkout is followed before parent directories are searched for the repository.
+  await symlink(join(checkout, "apps"), join(directory, "apps-link"));
+  expect((await labels(await build({ ...options(source, base, directory, "linked"), gitMetadata: true, gitMetadataFrom: join(directory, "apps-link") })))["org.opencontainers.image.revision"]).toBe(revision);
+  await expect(build({ ...options(source, base, directory, "missing"), gitMetadata: true, gitMetadataFrom: join(directory, "absent") })).rejects.toThrow("--git-metadata-from must name an existing directory");
+  await expect(build({ ...options(source, base, directory, "disabled"), gitMetadata: false, gitMetadataFrom: checkout })).rejects.toThrow("--git-metadata-from cannot be combined with --git-metadata=false");
+  await expect(build({ ...options(source, base, directory, "empty"), gitMetadata: true, gitMetadataFrom: "" })).rejects.toThrow("--git-metadata-from requires a directory");
+});
+
 test("Node runtime rejects reachable Bun-only APIs in vendored dependencies", async () => {
   const directory = await root(), source = await fixture(directory, { runtime: { kind: "node", node: "24", nodePath: "/usr/local/bin/node" } });
   const bytes = rebaseRuntime(amd64); bytes.fill(0, 800);
