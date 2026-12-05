@@ -92,6 +92,8 @@ export interface BuildOptions {
   verifyDeterministic?: boolean;
   noIndex?: boolean;
   gitMetadata?: boolean;
+  /** Read Git labels from this checkout instead of the input directory, for inputs staged outside the repository. */
+  gitMetadataFrom?: string;
   log?: (message: string) => void;
 }
 

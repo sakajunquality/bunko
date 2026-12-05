@@ -18,7 +18,7 @@ export async function assertActionCLI(executable: string, args: string[]): Promi
   assertActionVersion(await inspect(executable, "version"));
   // Flags newer than the minimum CLI are checked against --help so an older pinned release fails with the input to omit;
   // an option matches only at a boundary, so a longer option sharing its prefix does not satisfy it.
-  const newer = ([["--smoke-load-timeout", "timeout"], ["--deps-source", "deps-source"]] as const).filter(([flag]) => args.includes(flag));
+  const newer = ([["--smoke-load-timeout", "timeout"], ["--deps-source", "deps-source"], ["--git-metadata-from", "git-metadata-from"]] as const).filter(([flag]) => args.includes(flag));
   if (!newer.length) return;
   const help = await inspect(executable, "--help");
   for (const [flag, input] of newer) if (!new RegExp(`(?:^|\\s)${flag}(?:[\\s=<,]|$)`, "m").test(help)) throw new Error(`The installed bunko does not support ${flag}; install a release containing that feature or omit the ${input} input`);

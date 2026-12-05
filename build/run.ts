@@ -31,7 +31,7 @@ export function buildArguments(inputs: Inputs, root: string): { args: string[]; 
   if (layout) args.push("--oci-layout", layout);
   if (references) args.push("--image-refs", references);
   if (boolean(inputs.bare, false)) args.push("--bare");
-  for (const [input, flag] of [["repo", "repo"], ["platforms", "platform"], ["mode", "mode"], ["base", "base"], ["base-layout", "base-layout"], ["cache-dir", "cache-dir"], ["cache-repo", "cache-repo"], ["cache-export-error", "cache-export-error"], ["runtime-inject", "runtime-inject"], ["registry-config", "registry-config"], ["install-cache", "install-cache"], ["image-user", "image-user"], ["deps-strategy", "deps-strategy"], ["deps-source", "deps-source"]]) {
+  for (const [input, flag] of [["repo", "repo"], ["platforms", "platform"], ["mode", "mode"], ["base", "base"], ["base-layout", "base-layout"], ["cache-dir", "cache-dir"], ["cache-repo", "cache-repo"], ["cache-export-error", "cache-export-error"], ["runtime-inject", "runtime-inject"], ["registry-config", "registry-config"], ["install-cache", "install-cache"], ["image-user", "image-user"], ["deps-strategy", "deps-strategy"], ["deps-source", "deps-source"], ["git-metadata-from", "git-metadata-from"]]) {
     if (inputs[input!]) args.push(`--${flag}`, inputs[input!]!);
   }
   for (const [input, flag] of [["targets", "target"], ["tags", "tag"], ["cache-from", "cache-from"], ["cache-to", "cache-to"], ["asset-contexts", "asset-context"], ["registry-mirrors", "registry-mirror"]]) for (const value of list(inputs[input!])) args.push(`--${flag}`, value);

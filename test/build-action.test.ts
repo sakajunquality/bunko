@@ -202,6 +202,26 @@ test("build/action.yml passes both dependency inputs to the build step environme
   expect(build.env.BUNKO_INPUT_DEPS_SOURCE).toBe("${{ inputs.deps-source }}");
 });
 
+test("build Action passes git-metadata-from only when set and refuses it with a CLI that lacks the flag", async () => {
+  expect(buildArguments({ "git-metadata-from": "" }, "/tmp/action").args).not.toContain("--git-metadata-from");
+  const args = buildArguments({ "git-metadata-from": "." }, "/tmp/action").args;
+  expect(args.slice(args.indexOf("--git-metadata-from"), args.indexOf("--git-metadata-from") + 2)).toEqual(["--git-metadata-from", "."]);
+  const action = parse(await readFile(join(import.meta.dir, "..", "build", "action.yml"), "utf8"));
+  expect(action.inputs["git-metadata-from"]).toMatchObject({ default: "" });
+  expect(action.runs.steps.find((step: { id?: string }) => step.id === "build").env.BUNKO_INPUT_GIT_METADATA_FROM).toBe("${{ inputs.git-metadata-from }}");
+  const directory = join(root, "git-metadata-preflight"); await mkdir(directory, { recursive: true });
+  const report = join(directory, "report.json");
+  await writeFile(report, JSON.stringify({ schemaVersion: 2, target: "api", root: { digest: `sha256:${"e".repeat(64)}` } }));
+  const run = async (name: string, help: string) => {
+    const log = join(directory, `${name}.log`), bin = await stubCLI(join(root, `stub-git-${name}`), { report, log, help });
+    await withActionEnvironment({ PATH: `${bin}:${process.env.PATH ?? ""}`, RUNNER_TEMP: root, GITHUB_OUTPUT: undefined, GITHUB_STEP_SUMMARY: undefined }, () => runBuildAction({ path: directory, "git-metadata-from": "." }));
+    return (await readFile(log, "utf8")).trim().split("\n");
+  };
+  // The older --git-metadata=false option shares the prefix and does not satisfy the check.
+  await expect(run("older", "  --git-metadata=false     Omit automatic Git labels")).rejects.toThrow("does not support --git-metadata-from; install a release containing that feature or omit the git-metadata-from input");
+  expect(await run("current", "  --git-metadata=false\n  --git-metadata-from <dir>  Read Git labels")).toEqual(["version", "--help", "build"]);
+});
+
 test("summary appends respect the remaining budget including missing reports", async () => {
   const output = join(root, "nearly-full-summary");
   const limit = 900 * 1024;

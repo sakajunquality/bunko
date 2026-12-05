@@ -87,3 +87,11 @@ test.each([".", "app"])("gitlinks omit dirty metadata from %s without inspecting
   expect(labels["org.bunko.git.dirty"]).toBeUndefined();
   expect(warnings).toHaveLength(1);
 });
+
+test("an explicitly named checkout fails instead of omitting labels when it or its revision cannot be read", async () => {
+  const root = await temporary(); roots.push(root);
+  await expect(gitLabels(root, undefined, undefined, [], true)).rejects.toThrow("--git-metadata-from must name a directory inside a Git checkout");
+  await mkdir(join(root, ".git"));
+  await expect(gitLabels(root, undefined, undefined, [], true)).rejects.toThrow("could not read the checkout's revision");
+  await expect(gitLabels(root, undefined, null, [], true)).rejects.toThrow("requires a git executable");
+});

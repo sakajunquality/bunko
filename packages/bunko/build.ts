@@ -741,6 +741,7 @@ export async function prepareTargets(options: BuildOptions, single = false, sour
   const explicitCachePaths = await Promise.all([...cacheLocations(options.cacheFrom, "from"), ...cacheLocations(options.cacheTo, "to")].flatMap((location) => location.type === "local" ? [canonicalCachePath(location.path)] : []));
   const imageRefs = await referenceOutput(options.imageRefs, [options.report, options.output, options.tarball, options.cacheDir, options.installCache, options.runtimeCache, ...explicitCachePaths]);
   if (imageRefs && (options.dryRun || options.local || options.kind || !(options.push ?? (!options.output && !options.tarball)))) throw new Error("--image-refs requires Registry publication");
+  if (options.gitMetadataFrom !== undefined && (options.gitMetadata === false || !options.gitMetadataFrom)) throw new Error(options.gitMetadataFrom ? "--git-metadata-from cannot be combined with --git-metadata=false" : "--git-metadata-from requires a directory");
   const jobs = options.jobs ?? 1;
   if (!Number.isSafeInteger(jobs) || jobs < 1 || jobs > 32) throw new Error("--jobs must be an integer from 1 to 32");
   if ((options.sbom || options.provenance) && (options.local || options.kind || options.tarball) && !options.output) throw new Error("SBOM/provenance output requires an OCI layout or registry-only publication");
@@ -852,7 +853,9 @@ export async function prepareTargets(options: BuildOptions, single = false, sour
     for (const project of projects) assertToolchain(project.toolchainRequirements, toolchain);
     const toolchainDigest = await hashFile(toolchain.path), builder = await builderIdentity();
     // A vendored build reads neither the root lock nor bunfig.toml, so changing them alone does not make its source dirty.
-    const git = options.gitMetadata === false ? {} : await gitLabels(discovered.directory, options.log, undefined, vendored ? vendoredInstallInputs : []);
+    // An explicitly named checkout describes the whole repository, so its status is not narrowed to this project's inputs.
+    const git = options.gitMetadata === false ? {} : options.gitMetadataFrom !== undefined ? await gitLabels(resolve(options.gitMetadataFrom), options.log, undefined, [], true)
+      : await gitLabels(discovered.directory, options.log, undefined, vendored ? vendoredInstallInputs : []);
     const closures = new Map<string, Promise<Awaited<ReturnType<typeof dependencyClosure>>>>();
     const closureNotices = new Set<string>();
     const closure: BuildContext["closure"] = (selected, platform, iteration, notice) => {
