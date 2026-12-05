@@ -15,7 +15,7 @@ import { baseCapabilities } from "./base-capabilities.ts";
 import { imageSizeSummary } from "./image-size.ts";
 import { cacheLocations, canonicalCachePath } from "./cache-backend-options.ts";
 import { assertCosign } from "./cosign.ts";
-import { gitLabels, revisionTag } from "./source-metadata.ts";
+import { gitLabels, revisionTag, validateGitMetadataOptions } from "./source-metadata.ts";
 import { buildParameters } from "./build-parameters.ts";
 import { runtimeCAEnvironment, runtimeCA, assertBaseDataPaths, assertBaseWorkdir, type RuntimeCA } from "./runtime-ca.ts";
 import { assetPolicy } from "./asset-policy.ts";
@@ -741,7 +741,7 @@ export async function prepareTargets(options: BuildOptions, single = false, sour
   const explicitCachePaths = await Promise.all([...cacheLocations(options.cacheFrom, "from"), ...cacheLocations(options.cacheTo, "to")].flatMap((location) => location.type === "local" ? [canonicalCachePath(location.path)] : []));
   const imageRefs = await referenceOutput(options.imageRefs, [options.report, options.output, options.tarball, options.cacheDir, options.installCache, options.runtimeCache, ...explicitCachePaths]);
   if (imageRefs && (options.dryRun || options.local || options.kind || !(options.push ?? (!options.output && !options.tarball)))) throw new Error("--image-refs requires Registry publication");
-  if (options.gitMetadataFrom !== undefined && (options.gitMetadata === false || !options.gitMetadataFrom)) throw new Error(options.gitMetadataFrom ? "--git-metadata-from cannot be combined with --git-metadata=false" : "--git-metadata-from requires a directory");
+  validateGitMetadataOptions(options);
   const jobs = options.jobs ?? 1;
   if (!Number.isSafeInteger(jobs) || jobs < 1 || jobs > 32) throw new Error("--jobs must be an integer from 1 to 32");
   if ((options.sbom || options.provenance) && (options.local || options.kind || options.tarball) && !options.output) throw new Error("SBOM/provenance output requires an OCI layout or registry-only publication");

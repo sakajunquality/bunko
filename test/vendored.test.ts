@@ -841,6 +841,10 @@ test("a staged tree outside the repository takes its Git labels and tag from --g
   await writeFile(join(checkout, "apps/readme.txt"), "changed\n");
   expect((await labels(await build({ ...options(source, base, directory, "dirty"), gitMetadata: true, gitMetadataFrom: checkout })))["org.bunko.git.dirty"]).toBe("true");
   await expect(build({ ...options(source, base, directory, "outside"), gitMetadata: true, gitMetadataFrom: source })).rejects.toThrow("--git-metadata-from must name a directory inside a Git checkout");
+  // A link into the checkout is followed before parent directories are searched for the repository.
+  await symlink(join(checkout, "apps"), join(directory, "apps-link"));
+  expect((await labels(await build({ ...options(source, base, directory, "linked"), gitMetadata: true, gitMetadataFrom: join(directory, "apps-link") })))["org.opencontainers.image.revision"]).toBe(revision);
+  await expect(build({ ...options(source, base, directory, "missing"), gitMetadata: true, gitMetadataFrom: join(directory, "absent") })).rejects.toThrow("--git-metadata-from must name an existing directory");
   await expect(build({ ...options(source, base, directory, "disabled"), gitMetadata: false, gitMetadataFrom: checkout })).rejects.toThrow("--git-metadata-from cannot be combined with --git-metadata=false");
   await expect(build({ ...options(source, base, directory, "empty"), gitMetadata: true, gitMetadataFrom: "" })).rejects.toThrow("--git-metadata-from requires a directory");
 });

@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { gitLabels, sourceURL } from "../packages/bunko/source-metadata.ts";
+import { resolveDocuments } from "../packages/bunko/resolve.ts";
 import { temporary } from "./helpers.ts";
 const roots: string[] = [];
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
@@ -94,4 +95,12 @@ test("an explicitly named checkout fails instead of omitting labels when it or i
   await mkdir(join(root, ".git"));
   await expect(gitLabels(root, undefined, undefined, [], true)).rejects.toThrow("could not read the checkout's revision");
   await expect(gitLabels(root, undefined, null, [], true)).rejects.toThrow("requires a git executable");
+});
+
+test("resolve rejects conflicting Git metadata options even when the documents name no target", async () => {
+  const root = await temporary(); roots.push(root);
+  const resolve = (options: { gitMetadata?: boolean; gitMetadataFrom?: string }) => resolveDocuments({ context: root, files: ["-"], stdin: async () => "plain: value\n", localCache: false, registryCache: false, ...options });
+  await expect(resolve({ gitMetadata: false, gitMetadataFrom: root })).rejects.toThrow("--git-metadata-from cannot be combined with --git-metadata=false");
+  await expect(resolve({ gitMetadataFrom: "" })).rejects.toThrow("--git-metadata-from requires a directory");
+  expect((await resolve({ gitMetadata: false })).output).toContain("plain: value");
 });

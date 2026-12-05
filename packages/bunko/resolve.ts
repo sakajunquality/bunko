@@ -25,6 +25,7 @@ import { extname, join, relative, resolve as absolute } from "node:path";
 import { isAlias, isMap, isScalar, isSeq, parseAllDocuments, type Node } from "yaml";
 import { canonicalOutput } from "../oci/layout.ts";
 import { repository, repositoryName } from "../oci/publish.ts";
+import { validateGitMetadataOptions } from "./source-metadata.ts";
 import { assertReportNotInput, assertReportWritable, writeFailureReport, prepareTargets, writeReport, type BuildResult, type PreparedTargets } from "./build.ts";
 import { loadProject, type BuildOptions } from "./config.ts";
 import { discover } from "./workspace.ts";
@@ -171,6 +172,7 @@ export function renderInputs(inputs: Input[], references: Map<string, string>): 
 export async function resolveDocuments(options: ResolveOptions, beforePublish?: (output: string) => Promise<void>): Promise<{ output: string; targets: BuildResult[] }> {
   options = supplyChainOptions(options);
   validateCacheOptions(options);
+  validateGitMetadataOptions(options);
   if (options.externalDepsByTarget) options = { ...options, externalDepsByTarget: await canonicalDependencyMap(options.externalDepsByTarget) };
   if (options.jobs !== undefined && (!Number.isSafeInteger(options.jobs) || options.jobs < 1 || options.jobs > 32)) throw new Error("--jobs must be an integer from 1 to 32");
   if (options.cosignPath && !signingMode(options) && !options.depsVerifyKey) throw new Error("cosignPath requires signing or dependency verification");
