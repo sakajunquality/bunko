@@ -171,7 +171,7 @@ runs:
       run: bun "$BUNKO_ACTION_PATH/cache.ts"
     - id: cache-restore
       if: steps.cache-plan.outputs.enabled == 'true'
-      uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.cache-plan.outputs.path }}
         key: ${{ steps.cache-plan.outputs.key }}
@@ -236,7 +236,7 @@ runs:
     # A failed build still persists the package download and asset caches; an exact restore already stores this immutable key.
     - name: Save the bunko cache
       if: always() && steps.cache-plan.outputs.enabled == 'true' && steps.cache-report.outputs.cache-hit != 'true'
-      uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.cache-plan.outputs.path }}
         key: ${{ steps.cache-plan.outputs.key }}
