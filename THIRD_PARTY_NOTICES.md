@@ -92,7 +92,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 
-## tar-stream 3.2.2
+## tar-stream 3.3.0
 
 The MIT License (MIT)
 
@@ -1831,7 +1831,7 @@ THE SOFTWARE.
    limitations under the License.
 
 
-## ignore 7.0.16
+## ignore 7.0.18
 
 Source: https://github.com/kaelzhang/node-ignore. MIT license, reproduced from the pinned npm package.
 

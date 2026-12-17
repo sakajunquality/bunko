@@ -30,7 +30,7 @@ import { layerPath, type BaseFilesystem, type BaseNode } from "./runtime-layer.t
  * re-inspects — and because the version is a path segment, superseded records are ordinary
  * prune candidates rather than dead weight.
  */
-export const baseInspectVersion = "base-inspect-v3";
+export const baseInspectVersion = "base-inspect-v4";
 /** Managed-cache subdirectory holding `<baseInspectVersion>/<base digest>.json` records. */
 export const baseInspectDirectory = "base-inspect";
 /** Version directories `prune` recognizes; anything else is refused as an unknown namespace. */
