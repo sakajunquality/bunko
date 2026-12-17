@@ -5,7 +5,10 @@ multi-ecosystem-groups:
       interval: weekly
 updates:
   - package-ecosystem: github-actions
-    directory: /
+    # /build holds the composite build Action; Dependabot does not scan it from /.
+    directories:
+      - /
+      - /build
     patterns: ["*"]
     multi-ecosystem-group: dependencies
   - package-ecosystem: bun

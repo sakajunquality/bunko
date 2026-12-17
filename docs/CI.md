@@ -62,7 +62,7 @@ The dedicated setup-bunko v0.2.0 Action defaults to CLI v0.12.0 and Bun 1.4.2. I
 `cache: github` makes the build Action restore the managed cache directory before the build and save it afterwards, so no workflow has to hand-write an `actions/cache` step. It replaces this:
 
 ```yaml
-- uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+- uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
   with:
     path: ~/.cache/bunko
     key: bunko-${{ runner.os }}-bun${{ env.BUN_VERSION }}-${{ hashFiles('bun.lock', 'apps/backend/package.json') }}
@@ -90,6 +90,8 @@ The cached directories are the managed root, `${XDG_CACHE_HOME:-~/.cache}/bunko`
 Three outputs make the result visible, and the Action logs one `bunko cache: hit=… key=… restored-from=…` line: `cache-hit` is `true` only for an exact key match and `false` for a prefix match or a complete miss, so `== 'false'` is a usable test; `cache-key` is the key that was restored and saved; `cache-matched-key` is what actually matched, the key itself or a restore-key prefix, and is empty when nothing was restored. All three are empty for `cache: none`, which is the default and keeps the earlier behaviour, in which the workflow owns any caching. Any other value fails the step with an explicit error.
 
 The save step runs with `if: always()`, so a failed build still persists the package downloads and asset fetches it completed, and it is skipped after an exact hit because a GitHub cache entry is immutable under its key. Untrusted pull requests read the base branch cache and write only to their own scope, which is the same trust boundary as any other `actions/cache` use; treat cache contents as build input, as [cache distribution and retention](CACHE_RETENTION.md) describes.
+
+The restore and save steps use `actions/cache` v6, which runs on Node.js 24 and needs Actions Runner 2.327.1 or later. GitHub-hosted runners meet this; update self-hosted runners before using `cache: github`.
 
 Registry closure plan transport requires CLI v0.5.0 or later; published v0.4.0 carries plans only in the local cache. `cache: github` and the registry cache compose. A registry cache (`cache-repo`, `cache-from`, `cache-to`) carries built layers and closure plan records between runners, repositories and developer machines, and survives GitHub's cache eviction; `cache: github` carries the parts that never reach a registry — base inspection records, the Bun package download cache and the image/URL asset caches — but only for the same repository and only until GitHub evicts the entry. With both configured, a fresh runner restores the local caches from GitHub, then pulls any layer it still misses from the registry cache, and reuses matching inputs while rebuilding changed application content:
 
