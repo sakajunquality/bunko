@@ -185,7 +185,7 @@ This validates current local inputs without a bundler, dependency installation, 
 | Change | What to do now |
 | --- | --- |
 | Inherited root user behavior changed in 0.1.1 | Default builds replace inherited root with a nonroot user; explicit `bunko.user` remains policy. Review volume permissions and executable/file modes. |
-| Bun minimum became 1.3.13 in 0.2.0 | Use Bun >=1.3.13 <1.5 for current releases (development builds also accept Bun 1.5); immutable 0.1.4 remains available for 1.3.11/1.3.12. |
+| Bun minimum became 1.3.13 in 0.2.0 | Use Bun >=1.3.13 <1.6 for current releases (0.12.11 and later accept Bun 1.5); immutable 0.1.4 remains available for 1.3.11/1.3.12. |
 | Explicit source assets override gitignore since 0.3.1 | Declare generated output directly after generating it; other exclusions still apply. |
 | Version 0.4.0 makes registry cache writes explicit | Configure `--cache-repo` or `--cache-to` if you want remote cache exports; reads and managed local caching remain available. |
 

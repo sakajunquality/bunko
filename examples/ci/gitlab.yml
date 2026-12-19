@@ -1,6 +1,6 @@
 build-image:
   image:
-    name: ghcr.io/sakajunquality/bunko@sha256:5f2480480f28c3c6be5ff86cdb9036b3e286564b665a298ca186a40dc944fe98
+    name: ghcr.io/sakajunquality/bunko@sha256:75806b62386fca5519fd884ee959000ab351e49d515f22d8b16da3d35d7c0585
     entrypoint: [""]
   variables:
     HOME: /tmp/bunko-home
