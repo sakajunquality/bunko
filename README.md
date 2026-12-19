@@ -27,7 +27,7 @@ Host support is `>=1.3.13 <1.4 || >=1.4.2 <1.6`. Compile mode and runtime inject
 
 ## Quick start from source
 
-Bunko v0.12.11 requires Bun `>=1.3.13 <1.4 || >=1.4.2 <1.6`; CI covers Bun 1.3.13, 1.4.5 and 1.5.0. Published v0.12.10 and earlier reject Bun 1.5. Published **v0.10.0** retains `>=1.3.13 <1.5` and can still be used with Bun 1.4.0/1.4.1. Published 0.1.4 remains available for Bun 1.3.11/1.3.12. The distributed `dist/bunko.js` bundles its YAML and Babel syntax parsers and requires no external npm runtime dependencies. Install development dependencies before running from source:
+Bunko v0.12.11 requires Bun `>=1.3.13 <1.4 || >=1.4.2 <1.6`; CI covers Bun 1.3.13, 1.4.5 and 1.5.0. Published v0.12.10 and earlier reject Bun 1.5. Bun 1.3 support is deprecated: development builds still accept it, warn once on stderr, and a later release will remove it. Published **v0.10.0** retains `>=1.3.13 <1.5` and can still be used with Bun 1.4.0/1.4.1. Published 0.1.4 remains available for Bun 1.3.11/1.3.12. The distributed `dist/bunko.js` bundles its YAML and Babel syntax parsers and requires no external npm runtime dependencies. Install development dependencies before running from source:
 
 ```sh
 bun install --frozen-lockfile --ignore-scripts
@@ -208,7 +208,7 @@ Ordinary tests need no network or Docker and include independent Python 3 tarfil
 - [Validation records and transfer measurements](docs/VALIDATION.md)
 - [Original v0.1 proposal, translated into English](docs/archive/SPEC-v0.1.md)
 
-Release preparation and GitHub Actions installation are documented in [RELEASING.md](docs/RELEASING.md). The dedicated [`sakajunquality/setup-bunko@2f4d5712dcafc7a1dd6488769b1e2806de33b516`](https://github.com/marketplace/actions/setup-bunko) Action (v0.2.0) installs bunko v0.12.0 and Bun 1.4.2 by default, with checksum and provenance verification enabled. Its Action version is independent of the CLI version; use `version` to select another published CLI release or opt into `latest` stable resolution. The existing `sakajunquality/bunko@...` setup entry point remains supported with its original version resolution and provenance verification enabled by default on new revisions. See [the compatibility entry point](docs/RELEASING.md#existing-setup-entry-point) for those defaults.
+Release preparation and GitHub Actions installation are documented in [RELEASING.md](docs/RELEASING.md). The dedicated [`sakajunquality/setup-bunko@2755935134d68e179ea281aa33a8f780ddb00c00`](https://github.com/marketplace/actions/setup-bunko) Action (v0.2.1) installs bunko v0.12.11 and Bun 1.4.5 by default, with checksum and provenance verification enabled. Its Action version is independent of the CLI version; use `version` to select another published CLI release or opt into `latest` stable resolution. The existing `sakajunquality/bunko@...` setup entry point remains supported with its original version resolution and provenance verification enabled by default on new revisions. See [the compatibility entry point](docs/RELEASING.md#existing-setup-entry-point) for those defaults.
 
 Licensed under [MIT](LICENSE). Bundled dependencies retain their own licenses; see [third-party notices](THIRD_PARTY_NOTICES.md).
 

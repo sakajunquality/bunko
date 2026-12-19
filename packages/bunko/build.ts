@@ -55,6 +55,7 @@ import { media, type BaseImage, type Descriptor, type Digest, type Layer, type P
 import { epoch, loadProject, VERSION, type BuildOptions, type Project } from "./config.ts";
 import { platformKey } from "./platforms.ts";
 import { assetEntries, assertNoLayerCollision, fileEntries, hashFile, snapshot, OUTPUT_DIRECTORY } from "./files.ts";
+import { bunDeprecation, deprecatedBunVersion } from "./bun-version.ts";
 import { bundle, selectToolchain, unresolvedBundleImport, type Toolchain } from "./toolchain.ts";
 import { assertLockToolchain, buildDependencyFilters, bundleOutsideBuildScope, dependencyInputs, dependencyPlan, installDependencies, runtimeEntries, type InventoryEntry, type NativeBinary, type DependencyPlan } from "./deps.ts";
 import { workspaceAt } from "./workspace.ts";
@@ -848,6 +849,8 @@ export async function prepareTargets(options: BuildOptions, single = false, sour
       mapped.set(project.directory, staged);
     }
     const plan = vendored ? vendoredPlan(projects[0]!) : await dependencyPlan(projects[0]!, source, true, installCertificate), toolchain = await selectToolchain(options.bunPath);
+    // The CLI already warns when it runs on Bun 1.3 itself; this covers a 1.3 toolchain selected from a newer host.
+    if (deprecatedBunVersion(toolchain.version) && !deprecatedBunVersion(Bun.version)) options.log?.(`Selected toolchain: ${bunDeprecation}\n`);
     for (const host of new Set(Object.values(plan.resolution).map((value) => new URL(value).host))) if (host !== "registry.npmjs.org") options.log?.(`Using configured npm registry host ${host}\n`);
     assertLockToolchain(plan, toolchain);
     for (const project of projects) assertToolchain(project.toolchainRequirements, toolchain);

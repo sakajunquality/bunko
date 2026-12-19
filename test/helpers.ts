@@ -1,4 +1,5 @@
 import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { bunDeprecation, deprecatedBunVersion } from "../packages/bunko/bun-version.ts";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { BlobStore } from "../packages/oci/blob-store.ts";
@@ -40,6 +41,9 @@ export async function baseLayout(root: string, platform: Platform = { os: "linux
 export async function readJSON<T>(root: string, descriptor: Descriptor): Promise<T> {
   return JSON.parse(Buffer.from(await new BlobStore(root).read(descriptor)).toString());
 }
+
+/** What a working CLI command writes to stderr before anything else: the Bun 1.3 deprecation warning, or nothing. */
+export const hostNotice = deprecatedBunVersion(Bun.version) ? `bunko: warning: ${bunDeprecation}\n` : "";
 
 export async function cli(args: string[]) {
   const child = Bun.spawn([process.execPath, resolve("packages/bunko/cli.ts"), "--no-local-cache", ...args], { stdout: "pipe", stderr: "pipe" });

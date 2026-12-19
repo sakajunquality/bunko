@@ -1,3 +1,7 @@
+# Unreleased
+
+Bun 1.3 support is deprecated. Bun 1.3.13 and later 1.3 patches are still accepted, but every working command now writes one warning to stderr when the CLI runs on Bun 1.3 (a `warning` event under `--progress json`), and a build that selects a Bun 1.3 toolchain with `--bun-path` from a newer host logs the same notice. `help`, `version` and stdout are unchanged. A later release will remove Bun 1.3 from the supported range; move to Bun 1.4.2 or later. Scripts that require an empty stderr on Bun 1.3 need to allow this line.
+
 # v0.12.11
 
 `--git-metadata-from DIR` reads the revision, source and dirty labels, and the Git-derived tag, from the checkout containing `DIR` instead of the build input. Use it when the input is staged outside the repository, such as a copied Next.js standalone tree for a vendored build: before, such a build carried no Git labels, and the revision label is reserved, so `--image-label` could not supply it. `DIR` is resolved through links first, and the dirty flag covers that whole checkout. Because the checkout is named explicitly, a missing checkout, `git` executable or revision fails the build instead of omitting labels, and combining the flag with `--git-metadata=false` fails before any target work. The build Action gains a matching `git-metadata-from` input, checked against the installed CLI's help. See [source mode](SOURCE_MODE.md) and [building in CI](CI.md).
