@@ -1,6 +1,6 @@
 # Unreleased
 
-Bun 1.3 support is deprecated. Bun 1.3.13 and later 1.3 patches are still accepted, but every working command now writes one warning to stderr when the CLI runs on Bun 1.3 (a `warning` event under `--progress json`), and a build that selects a Bun 1.3 toolchain with `--bun-path` from a newer host logs the same notice. `help`, `version` and stdout are unchanged. A later release will remove Bun 1.3 from the supported range; move to Bun 1.4.2 or later. Scripts that require an empty stderr on Bun 1.3 need to allow this line.
+Bun 1.3 support is deprecated. Bun 1.3.13 and later 1.3 patches are still accepted, but every working command now writes one warning to stderr when the CLI runs on Bun 1.3 (a `warning` event under `--progress json`), and a build that selects a Bun 1.3 toolchain with `--bun-path` from a newer host logs the same notice. `--help`, `version` and stdout are unchanged. A later release will remove Bun 1.3 from the supported range; move to Bun 1.4.2 or later. Scripts that require an empty stderr on Bun 1.3 need to allow this line.
 
 # v0.12.11
 

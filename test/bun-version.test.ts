@@ -107,6 +107,8 @@ test("Bun 1.3 is accepted with a deprecation warning that leaves stdout, help an
   // A 1.3 toolchain selected from a newer host is reported through the build log.
   const old = join(root, "old-bun"); await writeFile(old, '#!/bin/sh\nprintf "1.3.13+bf2e2cecf\\n"\n'); await chmod(old, 0o755);
   const messages: string[] = [];
-  await build({ path: fixture.source, bunPath: old, push: false, output: join(root, "out"), log: (message) => messages.push(message), registry: { fetcher: async () => { throw new Error("No network expected"); } } }).catch(() => {});
-  expect(messages.includes(`Selected toolchain: ${bunDeprecation}\n`)).toBe(!Bun.version.startsWith("1.3."));
+  const log = (message: string) => { messages.push(message); };
+  // Two preparations sharing one log sink, as resolve and apply do, announce it once.
+  for (const output of ["out", "again"]) await build({ path: fixture.source, bunPath: old, push: false, output: join(root, output), log, registry: { fetcher: async () => { throw new Error("No network expected"); } } }).catch(() => {});
+  expect(messages.filter((message) => message === `Selected toolchain: ${bunDeprecation}\n`).length).toBe(Bun.version.startsWith("1.3.") ? 0 : 1);
 });

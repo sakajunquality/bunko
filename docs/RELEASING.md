@@ -50,8 +50,8 @@ steps:
 
 | Input | Default / purpose |
 | --- | --- |
-| `version` | `v0.12.0`; full published CLI release version, or opt-in `latest` stable resolution |
-| `bun-version` | `1.4.2`; installs Bun through the pinned setup-bun Action |
+| `version` | `v0.12.11`; full published CLI release version, or opt-in `latest` stable resolution |
+| `bun-version` | `1.4.5`; installs Bun through the pinned setup-bun Action |
 | `repository` | `sakajunquality/bunko`; trusted GitHub.com repository hosting release assets |
 | `token` | `${{ github.token }}`; read access to release assets and attestations |
 | `verify-attestation` | `true`; verify signed provenance and release-tag identity before executing the CLI; requires `gh` |
