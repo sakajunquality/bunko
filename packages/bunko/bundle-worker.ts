@@ -89,9 +89,17 @@ export async function guardedBuild(options: WorkerOptions) {
   });
   if (result.success && result.metafile) {
     const owners = new Map<string, string | undefined>(), edges: [string | undefined, string][] = [];
-    for (const source of Object.keys(result.metafile.inputs)) { const path = await realpath(resolve(process.cwd(), source)); owners.set(path, locationPackage(contained(path).split(sep).join("/"))); }
+    // Bun 1.5 keys a module by path and import attributes: a file loaded under two attribute sets
+    // appears twice, the second time as `<path> with { type: '<loader>' }`, which is not a file.
+    const inputPath = async (source: string) => {
+      try { return await realpath(resolve(process.cwd(), source)); } catch (error) {
+        if (/ with \{ type: '[^']+' \}$/.test(source)) throw new Error("A file cannot mix data-loader and ordinary imports");
+        throw error;
+      }
+    };
+    for (const source of Object.keys(result.metafile.inputs)) { const path = await inputPath(source); owners.set(path, locationPackage(contained(path).split(sep).join("/"))); }
     for (const [source, input] of Object.entries(result.metafile.inputs)) {
-      const importer = await realpath(resolve(process.cwd(), source));
+      const importer = await inputPath(source);
       for (const item of input.imports) {
         const candidates = [resolve(process.cwd(), item.path), resolve(dirname(importer), item.path)];
         // Bun sometimes retains the original specifier on a reused data import.

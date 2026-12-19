@@ -103,7 +103,7 @@ test("registry pruning leaves future plan layouts unmanaged", async () => {
   const { canonicalJSON, sha256 } = await import("../packages/oci/digest.ts");
   const { media } = await import("../packages/oci/types.ts");
   const key = `sha256:${"a".repeat(64)}` as const, tag = cacheTag("deps-plan", key);
-  const config = canonicalJSON({ schemaVersion: 1, kind: "deps-plan", layout: "closure-plan-v3", packFormat: "tar-gzip-v5", planKey: key, key: "future-reference" });
+  const config = canonicalJSON({ schemaVersion: 1, kind: "deps-plan", layout: "closure-plan-v3", packFormat: "tar-gzip-v6", planKey: key, key: "future-reference" });
   const digest = sha256(config), manifest = { schemaVersion: 2, mediaType: media.manifest, artifactType: "application/vnd.bunko.cache.v1", config: { digest, size: config.length, mediaType: "application/vnd.bunko.cache.plan.config.v1+json" }, layers: [{}] };
   const result = await pruneRegistry("registry.test/cache", true, { credentials: async () => undefined, fetcher: async (input, init) => {
     expect(init?.method).not.toBe("DELETE");
