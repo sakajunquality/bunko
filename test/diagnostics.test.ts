@@ -6,7 +6,7 @@ import { checkConfig, doctor, type DiagnosticTarget } from "../packages/bunko/di
 import { diagnosticsFormat, diagnosticsOutput, renderDiagnostics, renderedTargetKeys } from "../packages/bunko/diagnostics-format.ts";
 import { closureReport, formatClosureInfo, formatWhy, whyPackage } from "../packages/bunko/closure-report.ts";
 import { validateCommandOptions } from "../packages/bunko/command-options.ts";
-import { cli, project, temporary } from "./helpers.ts";
+import { cli, project, temporary, hostNotice } from "./helpers.ts";
 import { loadProject } from "../packages/bunko/config.ts";
 import { requiredInputs } from "../packages/bunko/ignore.ts";
 import { snapshot } from "../packages/bunko/files.ts";
@@ -124,7 +124,7 @@ test("diagnostics keep JSON for scripts, render text for terminals and drop no t
   for (const key of [...Object.keys(live), ...Object.keys(fixtureTarget)]) expect([...renderedTargetKeys, ...notRendered]).toContain(key);
   expect([...renderedTargetKeys].sort()).toEqual(Object.keys(fixtureTarget).sort());
   const explicit = await runCLI(["check-config", join(root, "app"), "--format", "json"]);
-  expect(explicit.code).toBe(0); expect(explicit.stderr).toBe(""); expect(JSON.parse(explicit.stdout).targets[0].name).toBe("hello");
+  expect(explicit.code).toBe(0); expect(explicit.stderr).toBe(hostNotice); expect(JSON.parse(explicit.stdout).targets[0].name).toBe("hello");
 });
 
 test("the CLI decides the diagnostics format from stdout alone and keeps errors on stderr", async () => {
@@ -141,13 +141,16 @@ test("the CLI decides the diagnostics format from stdout alone and keeps errors 
   const redirected = await runCLI(["check-config", source]), automated = await runCLI(["check-config", source], { CI: "1" });
   expect(redirected.stdout).toBe(automated.stdout); expect(JSON.parse(automated.stdout).status).toBe("valid");
   const readable = await runCLI(["check-config", source, "--format", "text"]);
-  expect(readable.code).toBe(0); expect(readable.stderr).toBe(""); expect(readable.stdout).toStartWith(`bunko ${VERSION} · check-config · valid · single project\n`);
+  expect(readable.code).toBe(0); expect(readable.stderr).toBe(hostNotice); expect(readable.stdout).toStartWith(`bunko ${VERSION} · check-config · valid · single project\n`);
   const invalid = await runCLI(["check-config", source, "--format", "yaml"]);
-  expect(invalid.code).toBe(1); expect(invalid.stdout).toBe(""); expect(invalid.stderr).toBe("bunko: --format must be json or text\n");
+  expect(invalid.code).toBe(1); expect(invalid.stdout).toBe(""); expect(invalid.stderr).toBe(`${hostNotice}bunko: --format must be json or text\n`);
   // --progress is rejected by check-config, and rejecting it keeps the JSON error line it selected.
   const progress = await runCLI(["check-config", source, "--format", "text", "--progress=json"]);
   expect(progress.code).toBe(1); expect(progress.stdout).toBe("");
-  expect(JSON.parse(progress.stderr)).toEqual({ schemaVersion: 1, type: "error", message: "--progress is not supported by check-config" });
+  // Under --progress json the Bun 1.3 deprecation notice is a warning event ahead of the error.
+  const events = progress.stderr.trim().split("\n").map((line) => JSON.parse(line));
+  expect(events.at(-1)).toEqual({ schemaVersion: 1, type: "error", message: "--progress is not supported by check-config" });
+  expect(events.slice(0, -1).map((event) => event.type)).toEqual(hostNotice ? ["warning"] : []);
 });
 
 test("offline diagnostics validate configuration without exposing configured values", async () => {
@@ -221,7 +224,7 @@ test("diagnostics check named entries and external bindings without staging or e
   for (const command of ["check-config", "doctor"]) {
     const child = Bun.spawn([process.execPath,resolve("packages/bunko/cli.ts"),command,source,"--asset-context",`data=${inputs}`],{stdout:"pipe",stderr:"pipe"});
     const [out,error,exit] = await Promise.all([new Response(child.stdout).text(),new Response(child.stderr).text(),child.exited]);
-    expect(exit).toBe(0); expect(error).toBe(""); expect(JSON.parse(out).targets[0].defaultEntrypoint).toBe("server");
+    expect(exit).toBe(0); expect(error).toBe(hostNotice); expect(JSON.parse(out).targets[0].defaultEntrypoint).toBe("server");
   }
   await rm(join(inputs,"config.json")); await symlink("/nonexistent",join(inputs,"config.json"));
   await expect(checkConfig({path:source,assetContexts:{data:inputs}})).rejects.toThrow("symlinks");
@@ -249,7 +252,7 @@ test("closure-info and why explain the closure with sizes, paths and duplicate v
   expect(() => validateCommandOptions("closure-info", ["repo"])).toThrow("not supported");
   // The commands need no registry access or publication, only the offline plan and the Linux production install.
   const command = await cli(["why", "fixture-msg", f.source, "--install-cache", f.cache, "--deps-strategy", "closure"]);
-  expect(command.exit).toBe(0); expect(command.stderr).toBe("");
+  expect(command.exit).toBe(0); expect(command.stderr).toBe(hostNotice);
   expect(command.stdout).toContain("1 instance(s)");
   const absent = await cli(["why", "fixture-dev", f.source, "--install-cache", f.cache, "--deps-strategy", "closure"]);
   expect(absent.exit).toBe(1); expect(absent.stdout).toBe("");
@@ -336,7 +339,7 @@ test("deep CLI checks stay offline and reject explicitly selected metadata or cr
   for (const command of ["check-config", "doctor"]) {
     const child = Bun.spawn([process.execPath, resolve("packages/bunko/cli.ts"), command, source, "--deep", "--format", "json"], { stdout: "pipe", stderr: "pipe" });
     const result = { stdout: await new Response(child.stdout).text(), stderr: await new Response(child.stderr).text(), exit: await child.exited };
-    expect(result.stderr).toBe("");
+    expect(result.stderr).toBe(hostNotice);
     expect(result.exit).toBe(0);
     expect(JSON.parse(result.stdout).depth).toBe("deep");
   }
@@ -380,7 +383,7 @@ test("workspace diagnostics skip the node_modules a build's snapshot never packa
   for (const command of ["check-config", "doctor"]) {
     for (const format of ["json", "text"]) {
       const result = await runCLI([command, f.source, "--target", "services/api", "--format", format]);
-      expect(result.stderr).toBe(""); expect(result.code).toBe(0);
+      expect(result.stderr).toBe(hostNotice); expect(result.code).toBe(0);
       expect(projectOnly(result.stdout)).not.toContain("node_modules");
       if (format === "json") expect(JSON.parse(result.stdout).status).toBe("valid");
     }

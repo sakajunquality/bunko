@@ -20,7 +20,7 @@ jobs:
         env:
           VERSION: ${{ vars.BUNKO_REBASE_VERSION }}
         run: '[[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]'
-      - uses: sakajunquality/setup-bunko@2f4d5712dcafc7a1dd6488769b1e2806de33b516 # v0.2.0
+      - uses: sakajunquality/setup-bunko@2755935134d68e179ea281aa33a8f780ddb00c00 # v0.2.1
         with:
           version: ${{ vars.BUNKO_REBASE_VERSION }}
       - name: Assess reviewed targets

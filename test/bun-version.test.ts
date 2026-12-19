@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { chmod, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { supportedBunVersion } from "../packages/bunko/bun-version.ts";
+import { bunDeprecation, deprecatedBunVersion, supportedBunVersion } from "../packages/bunko/bun-version.ts";
 import { assertToolchain, toolchainRequirements } from "../packages/bunko/toolchain-policy.ts";
 import { assertLockToolchain, validateLock } from "../packages/bunko/deps.ts";
 import { selectToolchain } from "../packages/bunko/toolchain.ts";
@@ -9,7 +9,7 @@ import { checkConfig, doctor } from "../packages/bunko/diagnostics.ts";
 import { build } from "../packages/bunko/build.ts";
 import { dependencyFixture } from "./dependency-fixture.ts";
 import { workspaceFixture } from "./workspace-fixture.ts";
-import { baseLayout, temporary } from "./helpers.ts";
+import { baseLayout, hostNotice, temporary } from "./helpers.ts";
 const roots: string[] = [];
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
 
@@ -89,4 +89,26 @@ test("the unmodified Bun 1.4.2 generated lock schema is accepted", async () => {
   const manifest = await Bun.file(new URL("./fixtures/lock-v2/package.json", import.meta.url)).json();
   const lock = Bun.JSONC.parse(await Bun.file(new URL("./fixtures/lock-v2/bun.lock", import.meta.url)).text());
   expect(validateLock(manifest, lock).lockfileVersion).toBe(2);
+});
+
+test("Bun 1.3 is accepted with a deprecation warning that leaves stdout, help and version alone", async () => {
+  for (const version of ["1.3.13", "1.3.14"]) { expect(supportedBunVersion(version)).toBe(true); expect(deprecatedBunVersion(version)).toBe(true); }
+  for (const version of ["1.4.2", "1.4.5", "1.5.0"]) expect(deprecatedBunVersion(version)).toBe(false);
+  expect(hostNotice).toBe(Bun.version.startsWith("1.3.") ? `bunko: warning: ${bunDeprecation}\n` : "");
+  const root = await temporary(); roots.push(root); const fixture = await dependencyFixture(root);
+  const cli = async (args: string[]) => {
+    const child = Bun.spawn([process.execPath, "packages/bunko/cli.ts", ...args], { stdout: "pipe", stderr: "pipe" });
+    const [stdout, stderr, exit] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+    return { stdout, stderr, exit };
+  };
+  const working = await cli(["check-config", fixture.source]);
+  expect(working.exit).toBe(0); expect(working.stderr).toBe(hostNotice); expect(JSON.parse(working.stdout).status).toBe("valid");
+  for (const args of [["version"], ["--help"]]) { const quiet = await cli(args); expect(quiet.exit).toBe(0); expect(quiet.stderr).toBe(""); }
+  // A 1.3 toolchain selected from a newer host is reported through the build log.
+  const old = join(root, "old-bun"); await writeFile(old, '#!/bin/sh\nprintf "1.3.13+bf2e2cecf\\n"\n'); await chmod(old, 0o755);
+  const messages: string[] = [];
+  const log = (message: string) => { messages.push(message); };
+  // Two preparations sharing one log sink, as resolve and apply do, announce it once.
+  for (const output of ["out", "again"]) await build({ path: fixture.source, bunPath: old, push: false, output: join(root, output), log, registry: { fetcher: async () => { throw new Error("No network expected"); } } }).catch(() => {});
+  expect(messages.filter((message) => message === `Selected toolchain: ${bunDeprecation}\n`).length).toBe(Bun.version.startsWith("1.3.") ? 0 : 1);
 });
