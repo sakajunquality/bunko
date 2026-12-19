@@ -118,6 +118,21 @@ test.each([false, true])("mixed loaders fail regardless of importer discovery or
   await expect(run(source)).rejects.toThrow("cannot mix data-loader and ordinary imports");
 });
 
+// Bun 1.5 loads a file once per import-attribute set, so the text and ordinary instances are separate loads.
+test.each([false, true])("a macro-carrying file under mixed loaders never executes its macro (%s)", async (reverse) => {
+  const { source } = await fixture();
+  const marker = join(source, "executed");
+  await writeFile(join(source, "src/macro.ts"), `await Bun.write(${JSON.stringify(marker)}, "unsafe"); export function value(){ return 1; }`);
+  await writeFile(join(source, "src/data.js"), 'import {value} from "./macro.ts" with {type:"macro"}; export default value();');
+  await writeFile(join(source, "src/ordinary.ts"), 'import value from "./data.js"; console.log(value);');
+  await writeFile(join(source, "src/text.ts"), 'import text from "./data.js" with {type:"text"}; console.log(text);');
+  const imports = ['import "./ordinary.ts";', 'import "./text.ts";'];
+  await writeFile(join(source, "src/server.ts"), (reverse ? imports.reverse() : imports).join("\n"));
+  const result = await run(source).catch((error: Error) => error);
+  expect(result instanceof Error ? result.message : result.success ? "built" : result.logs.map((entry) => entry.message).join("\n")).toMatch(/Macro|macro|cannot mix data-loader and ordinary imports/);
+  expect(await Bun.file(marker).exists()).toBe(false);
+});
+
 test("data inputs cannot escape the context or alias an entrypoint", async () => {
   const { root, source } = await fixture();
   await writeFile(join(root, "outside.txt"), 'outside');

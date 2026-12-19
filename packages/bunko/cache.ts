@@ -31,8 +31,12 @@ const planConfigMedia = "application/vnd.bunko.cache.plan.config.v1+json";
 /** A plan indexes a layer instead of owning one, and OCI asks an artifact for a layer list anyway. */
 const emptyLayerMedia = "application/vnd.oci.empty.v1+json";
 const artifactMedia = "application/vnd.bunko.cache.v1";
-/** Bump when tar normalization or gzip bytes change, not for a CLI release. */
-export const packFormat = "tar-gzip-v4";
+/**
+ * Bump when tar normalization or gzip bytes change, not for a CLI release.
+ * Bun 1.5 replaced its zlib, so the host running the CLI emits different gzip bytes for the same tar:
+ * v5 is the same tar serialization as v4, compressed by a Bun 1.5 host.
+ */
+export const packFormat = Bun.semver.satisfies(Bun.version, ">=1.5.0") ? "tar-gzip-v5" : "tar-gzip-v4";
 /** deps-v2: native inventory records DT_RUNPATH/DT_RPATH, which deps-v1 records lack. */
 export const cachePolicies = { assets: "assets-v1", runtime: "runtime-v1", deps: "deps-v2" } as const;
 export const cacheWriter = { bunko: packageMetadata.version, bun: Bun.version, revision: Bun.revision };

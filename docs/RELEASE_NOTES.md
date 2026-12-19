@@ -6,7 +6,13 @@ The build Action's cache steps move to `actions/cache` v6, which runs on Node.js
 
 The CLI bundles ignore 7.0.18, tar-stream 3.3.0, yaml 2.9.1 and @babel/parser 7.29.14 with @babel/types 7.29.15. tar-stream 3.3.0 rejects PAX paths containing a null byte, so the base inspection record version moves to `base-inspect-v4`: each base is inspected once more on its next build, and older records become ordinary prune candidates. Layer packing does not use tar-stream, so image layers and their identities are unchanged. The CLI container keeps the Bun 1.4.5 base image, with the Debian snapshot advanced to 2026-12-16 for the fixed OpenSSL, glibc and shadow packages reported by the container scan.
 
-Host Bun support remains `>=1.3.13 <1.4 || >=1.4.2 <1.5`. Apart from the base inspection record version, this patch introduces no new persisted format or cache identity. The OCI audit's hardlink identity, runnable artifactType classification, optional document mediaType and nested manifest idle-timeout findings remain open.
+Host Bun support widens to `>=1.3.13 <1.4 || >=1.4.2 <1.6`: Bun 1.5 is accepted, and the official Bun 1.5.0 Linux runtime archives are pinned for compile mode and runtime injection, with the 1.5.0 license notice. CI covers Bun 1.3.13, 1.4.5 and 1.5.0. The setup Action default and the CLI container stay on Bun 1.4.5. The npm package for this release declares the wider range; packaging earlier releases keeps theirs.
+
+Bun 1.5 replaced its zlib, so a CLI running on Bun 1.5 or later compresses the same layer tar to different gzip bytes than on Bun 1.3/1.4. Such a host uses the `tar-gzip-v5` packing identity; Bun 1.3/1.4 hosts keep `tar-gzip-v4` and produce unchanged layers. The identity follows the Bun that runs the CLI, not the `--bun-path` toolchain. Moving the host across that boundary misses every cached layer once and changes generated layer digests while `diffId`s stay the same; entries of the other identity become ordinary prune candidates, and the `org.bunko.pack.format` label records which identity produced an image. Builds that must reproduce earlier image digests should stay on a Bun 1.3/1.4 host.
+
+Bun 1.5 also loads a file once per import-attribute set. A file imported both through a data loader (`with { type: "text" }` and similar) and as an ordinary module is still rejected with the same error on every supported Bun, and macros in such a file are still rejected before execution.
+
+Apart from the base inspection record version and the Bun 1.5 packing identity, this patch introduces no new persisted format or cache identity. The OCI audit's hardlink identity, runnable artifactType classification, optional document mediaType and nested manifest idle-timeout findings remain open.
 
 # v0.12.10
 

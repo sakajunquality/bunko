@@ -134,7 +134,7 @@ test("the CLI decides the diagnostics format from stdout alone and keeps errors 
   const terminal = await withStdout(["check-config", source], { stdout: true });
   expect(terminal.code).toBe(0); expect(terminal.stdout).toStartWith(`bunko ${VERSION} · check-config · valid · single project\n`);
   const forced = await withStdout(["doctor", source, "--format", "json"], { stdout: true });
-  expect(forced.code).toBe(0); expect(JSON.parse(forced.stdout).toolchain.version).toMatch(/^1\.[34]\./);
+  expect(forced.code).toBe(0); expect(JSON.parse(forced.stdout).toolchain.version).toMatch(/^1\.[345]\./);
   // A terminal stderr and a CI environment never change what stdout receives.
   const piped = await withStdout(["check-config", source], { stdout: false, stderr: true }, { CI: "1" });
   expect(piped.code).toBe(0); expect(JSON.parse(piped.stdout).targets[0].name).toBe("hello");
@@ -158,7 +158,7 @@ test("offline diagnostics validate configuration without exposing configured val
   const result = await doctor({ path: source });
   expect(result.targets[0]!.environmentKeys).toEqual(["SECRET"]);
   expect(JSON.stringify(result)).not.toContain("do-not-print"); expect(JSON.stringify(result)).not.toContain("another-secret");
-  expect(result.toolchain.version).toMatch(/^1\.[34]\./); expect(result.unchecked).toContain("registry credentials and connectivity");
+  expect(result.toolchain.version).toMatch(/^1\.[345]\./); expect(result.unchecked).toContain("registry credentials and connectivity");
   await writeFile(join(source, "package.json"), JSON.stringify({ name: "app", module: "src/server.ts", dependencies: { example: "1.0.0" } }));
   await expect(checkConfig({ path: source })).rejects.toThrow("text bun.lock");
 });

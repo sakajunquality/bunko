@@ -24,5 +24,11 @@ export const runtimePins: Record<string, Record<string, string>> = {
     "bun-linux-aarch64": "sha256:18656a3bf0ea5641f5796ae4213b75255579a70a0fded2f337933785568cdf84",
     "bun-linux-x64-musl-baseline": "sha256:96fb94108eed872ff623ed39007d6b5699a83a5d0086fcfba84921c18145e3e6",
     "bun-linux-aarch64-musl": "sha256:d655765d3a0c0fdf707e27c7aa1a4f2c84f1bbc1f759db7e6e3d3c5be414396c"
+  },
+  "1.5.0": {
+    "bun-linux-x64-baseline": "sha256:95e57eecbe15d4570b0353bad0e9eee33656c8a4e533aee867781adbe2da701d",
+    "bun-linux-aarch64": "sha256:24f0230bcb70747cf48920197a22ba4e057d67636381a3a764b6a77f7062f159",
+    "bun-linux-x64-musl-baseline": "sha256:a68553da0160d45be95d8eca6d4a34320877edf6e5b81286d69080cd956bfa74",
+    "bun-linux-aarch64-musl": "sha256:b5f0ded586b0df8b01e6ed6747c7e34fe3deed2f3e2a5600c5c43172b2af2d43"
   }
 };

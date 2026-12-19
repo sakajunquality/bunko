@@ -4,7 +4,7 @@
 
 ## 1. Scope
 
-Bundle standalone and workspace Bun applications, compose them with base images, and publish to OCI Registries, export complete OCI layouts or Docker archives, or load into Docker/kind. Supported Bun range: `>=1.3.13 <1.4 || >=1.4.2 <1.5`; CI covers 1.3.13 and 1.4.2. The distributed `dist/bunko.js` has no external npm runtime dependencies. Its pinned YAML and Babel syntax parsers are bundled with their licenses; see [PARSER.md](PARSER.md).
+Bundle standalone and workspace Bun applications, compose them with base images, and publish to OCI Registries, export complete OCI layouts or Docker archives, or load into Docker/kind. Supported Bun range: `>=1.3.13 <1.4 || >=1.4.2 <1.6`; CI covers 1.3.13, 1.4.5 and 1.5.0. The distributed `dist/bunko.js` has no external npm runtime dependencies. Its pinned YAML and Babel syntax parsers are bundled with their licenses; see [PARSER.md](PARSER.md).
 
 A build can target `linux/amd64` and `linux/arm64` together. An omitted arm64 variant means v8. Platforms have a stable index order. Building never executes target binaries or emulators. Docker archives, local/kind loading, and `--no-index` require one platform.
 
@@ -322,7 +322,7 @@ Source mode preserves the sanitized source tree and the production dependency to
 
 Generated layers only synthesize parent directory entries within their declared application or asset destination roots. Ancestors above those roots retain the base image's ownership and permissions, including `/tmp`'s sticky bit. Runtime injection writes its files without synthesizing ancestor directory metadata. Explicit directory entries still describe application-owned directories. Layer appliers create missing parent directories using their normal extraction rules. Imported dependency artifacts are extracted, validated and repacked with current ownership rules before use; their original tar metadata is never attached directly. All ancestor paths remain subject to collision validation, even when omitted from the tar. Each archive path component is limited to 255 UTF-8 bytes; longer complete paths use PAX records.
 
-This serialization change uses `tar-gzip-v4` cache identities; previous layer cache records are not reused. Base layer descriptor annotations are preserved. OCI layout image references are fully qualified (`bunko.local/<name>:<first-tag>` for local builds), so containerd-backed importers can address the imported image. See the [OCI layer application rules](https://github.com/opencontainers/image-spec/blob/main/layer.md#changeset-over-existing-files) for directory attribute replacement semantics.
+This serialization change uses `tar-gzip-v4` cache identities; previous layer cache records are not reused. A CLI running on Bun 1.5 or later uses `tar-gzip-v5` instead: Bun 1.5 replaced its zlib, so the same tar (and `diffId`) compresses to different gzip bytes and a different layer digest than on Bun 1.3/1.4. The packing identity follows the Bun that runs the CLI, not the `--bun-path` toolchain; layer cache records are not shared between the two, and the `org.bunko.pack.format` label records which one produced an image. Base layer descriptor annotations are preserved. OCI layout image references are fully qualified (`bunko.local/<name>:<first-tag>` for local builds), so containerd-backed importers can address the imported image. See the [OCI layer application rules](https://github.com/opencontainers/image-spec/blob/main/layer.md#changeset-over-existing-files) for directory attribute replacement semantics.
 
 ### Base filesystem compatibility
 

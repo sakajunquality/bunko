@@ -12,7 +12,8 @@ const alpine: Record<string, string> = {
   "1.3.13": "oven/bun@sha256:4de475389889577f346c636f956b42a5c31501b654664e9ae5726f94d7bb5349",
   "1.4.2": base,
   "1.4.4": "oven/bun@sha256:4cf82f5686b196504fe119db3fcd9185b191f82ece82c40680e597228ec6070a",
-  "1.4.5": "oven/bun@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b"
+  "1.4.5": "oven/bun@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b",
+  "1.5.0": "oven/bun@sha256:7e147893b5d516a55e86dddb9e2613c9ff255533f43d88ae870f5fc86e897645"
 };
 const unmatched = Object.keys(runtimePins).filter((version) => !Object.hasOwn(alpine, version));
 if (unmatched.length) throw new Error(`Add a digest-pinned oven/bun:<version>-alpine base for pinned Bun ${unmatched.join(", ")}`);

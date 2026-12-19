@@ -13,25 +13,25 @@ import { baseLayout, temporary } from "./helpers.ts";
 const roots: string[] = [];
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
 
-test("stable Bun 1.3 and 1.4 declarations retain explicit range boundaries", () => {
-  for (const version of ["1.3.13", "1.3.14", "1.4.2", "1.4.3"]) {
+test("stable Bun 1.3, 1.4 and 1.5 declarations retain explicit range boundaries", () => {
+  for (const version of ["1.3.13", "1.3.14", "1.4.2", "1.4.3", "1.5.0", "1.5.1"]) {
     expect(supportedBunVersion(version)).toBe(true);
     expect(toolchainRequirements([{ packageManager: `bun@${version}` }], { version }).version).toBe(version);
   }
-  for (const version of ["1.3.10", "1.3.11", "1.3.12", "1.4.0", "1.4.1", "1.5.0", "2.0.0", "1.4.0-canary", "1.4.02", "^1.4.0"]) {
+  for (const version of ["1.3.10", "1.3.11", "1.3.12", "1.4.0", "1.4.1", "1.6.0", "2.0.0", "1.4.0-canary", "1.5.0-canary", "1.5.00", "1.4.02", "^1.4.0"]) {
     expect(supportedBunVersion(version)).toBe(false);
     expect(() => toolchainRequirements([], { version })).toThrow();
   }
 });
 
-test("retired toolchains fail before registry access", async () => {
+test("retired and future toolchains fail before registry access", async () => {
   const root = await temporary(); roots.push(root); const fixture = await dependencyFixture(root);
   let requests = 0;
-  for (const version of ["1.3.11", "1.3.12", "1.4.0", "1.4.1"]) {
+  for (const version of ["1.3.11", "1.3.12", "1.4.0", "1.4.1", "1.6.0"]) {
     const executable = join(root, `bun-${version}`);
     await writeFile(executable, `#!/bin/sh\nprintf '${version}+012345678\\n'\n`); await chmod(executable, 0o755);
-    await expect(selectToolchain(executable)).rejects.toThrow("Bun >=1.3.13 <1.4 || >=1.4.2 <1.5");
-    await expect(build({ path: fixture.source, bunPath: executable, push: false, output: join(root, "out"), registry: { fetcher: async () => { requests++; throw new Error("No network expected"); } } })).rejects.toThrow("Bun >=1.3.13 <1.4 || >=1.4.2 <1.5");
+    await expect(selectToolchain(executable)).rejects.toThrow("Bun >=1.3.13 <1.4 || >=1.4.2 <1.6");
+    await expect(build({ path: fixture.source, bunPath: executable, push: false, output: join(root, "out"), registry: { fetcher: async () => { requests++; throw new Error("No network expected"); } } })).rejects.toThrow("Bun >=1.3.13 <1.4 || >=1.4.2 <1.6");
     expect(() => toolchainRequirements([{ packageManager: `bun@${version}` }])).toThrow("exact supported version");
   }
   expect(requests).toBe(0);
