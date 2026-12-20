@@ -2,6 +2,8 @@
 
 Compile mode accepts the experimental `build.trim` on a Bun 1.5 or later toolchain. It removes unused Bun and Node.js APIs from the executable and works for every target from any host; for `examples/compile` on linux/arm64 it reduced the compressed application layer from 78.87 MB to 41.97 MB. It is off by default and changes no existing cache key. See [compile mode](COMPILE.md#smaller-executables-experimental).
 
+`build.aot` is a proof of concept for Bun 1.5's experimental ahead-of-time compiler in compile mode. Bun cannot cross-compile ahead of time, so bunko must run on Linux with the target architecture and libc; other hosts fail before compiling. It is off by default and changes no existing cache key. See [ahead-of-time compilation](COMPILE.md#ahead-of-time-compilation-proof-of-concept).
+
 Bun 1.3 support is deprecated. Bun 1.3.13 and later 1.3 patches are still accepted, but every working command now writes one warning to stderr when the CLI runs on Bun 1.3 (a `warning` event under `--progress json`), and a build that selects a Bun 1.3 toolchain with `--bun-path` from a newer host logs the same notice. `--help`, `version` and stdout are unchanged. A later release will remove Bun 1.3 from the supported range; move to Bun 1.4.2 or later. Scripts that require an empty stderr on Bun 1.3 need to allow this line.
 
 # v0.12.11
