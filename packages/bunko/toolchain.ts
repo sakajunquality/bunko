@@ -50,6 +50,13 @@ export async function selectToolchain(path?: string): Promise<Toolchain> {
   return { path: executable, version: match[1]!, revision: match[2]! };
 }
 
+/** Bun's experimental executable options, validated against the selected toolchain. */
+export function experimentalCompileFlags(build: { trim?: true }, version: string): string[] {
+  // Bun 1.5 introduced --trim; an older toolchain would reject the flag with an unrelated usage error.
+  if (build.trim && !Bun.semver.satisfies(version, ">=1.5.0")) throw new Error("build.trim requires a Bun 1.5 or later toolchain");
+  return build.trim ? ["--trim"] : [];
+}
+
 export async function bundle(project: Project, toolchain: Toolchain, root: string, log: (message: string) => void, contextRoot = root, syntax?: SyntaxCache, compileRuntime?: Awaited<ReturnType<typeof downloadRuntime>>): Promise<{ locations: LocationDiagnostics; outdir: string; entry: string; entrypoints?: Record<string, string>; inventory: InventoryEntry[]; inputs: string[] }> {
   const outdir = join(root, OUTPUT_DIRECTORY, "out");
   await mkdir(outdir, { recursive: true });
@@ -182,11 +189,12 @@ export async function bundle(project: Project, toolchain: Toolchain, root: strin
     if (!compileRuntime || compileRuntime.metadata.libc !== project.runtimeLibc || compileRuntime.metadata.version !== toolchain.version || compileRuntime.metadata.expectedRevision !== toolchain.revision || compileRuntime.metadata.cpu !== (project.platform.architecture === "amd64" ? "x64-baseline" : "aarch64")) throw new Error("Compile mode requires a verified matching Bun release runtime");
     const runtimePath = join(root, OUTPUT_DIRECTORY, "compile-runtime");
     await copyFile(compileRuntime.executable.source, runtimePath);
+    const experimental = experimentalCompileFlags(project.build, toolchain.version);
     const executable = "bunko-app";
     const target = project.platform.architecture === "amd64" ? project.runtimeLibc === "musl" ? "bun-linux-x64-musl-baseline" : "bun-linux-x64-baseline" : project.runtimeLibc === "musl" ? "bun-linux-arm64-musl" : "bun-linux-arm64";
     let compiledSuccessfully = false;
     try {
-      const compiled = spawn([toolchain.path, "build", `./${candidates[0]![0]}`, "--compile", ...(project.runtimeArgs.length ? [`--compile-exec-argv=${project.runtimeArgs.join(" ")}`] : []), `--target=${target}`, `--compile-executable-path=${runtimePath}`, ...(project.build.minify ? ["--minify"] : []), `--outfile=${executable}`, `--config=${join(root, OUTPUT_DIRECTORY, "bunfig.toml")}`, "--env=disable", "--no-env-file"],
+      const compiled = spawn([toolchain.path, "build", `./${candidates[0]![0]}`, "--compile", ...(project.runtimeArgs.length ? [`--compile-exec-argv=${project.runtimeArgs.join(" ")}`] : []), `--target=${target}`, `--compile-executable-path=${runtimePath}`, ...(project.build.minify ? ["--minify"] : []), ...experimental, `--outfile=${executable}`, `--config=${join(root, OUTPUT_DIRECTORY, "bunfig.toml")}`, "--env=disable", "--no-env-file"],
         { cwd: outdir, env: { HOME: home, XDG_CONFIG_HOME: join(home, "config"), PATH: process.env.PATH ?? "", TZ: "UTC", LANG: "C", LC_ALL: "C" }, stdout: "pipe", stderr: "pipe" });
       const [, , code] = await Promise.all([drain(compiled.stdout), drain(compiled.stderr), compiled.exited]);
       if (code) throw new Error(`Bun compile failed (exit ${code})`);

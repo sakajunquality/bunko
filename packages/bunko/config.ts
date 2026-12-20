@@ -149,7 +149,8 @@ export interface Project {
   args: string[];
   assets: string[];
   assetMappings: AssetMapping[];
-  build: { allowUnresolved?: string[]; minify: boolean; sourcemap: "none" | "external"; define: Record<string, string> };
+  /** `trim` is present only when enabled, so the application cache key of every other build is unchanged. */
+  build: { allowUnresolved?: string[]; minify: boolean; sourcemap: "none" | "external"; define: Record<string, string>; trim?: true };
 }
 
 function knownKeys(value: Record<string, unknown>, allowed: string[], name: string) {
@@ -324,12 +325,14 @@ export async function loadProject(options: BuildOptions, workspace?: Workspace):
   if (mode === "source" && (depsStrategy !== "production" || options.sharedDeps || config.sharedDeps)) throw new Error("Source mode requires production dependencies without sharedDeps");
   const build = config.build === undefined ? {} : object(config.build, "build");
   if (mode === "source" && (Object.keys(build).length || Object.keys(options.define ?? {}).length)) throw new Error("Source mode does not accept bundler build settings or invocation defines");
-  knownKeys(build, ["minify", "sourcemap", "define", "bytecode", "target", "allowUnresolved", "moduleLocations"], "build");
+  knownKeys(build, ["minify", "sourcemap", "define", "bytecode", "target", "allowUnresolved", "moduleLocations", "trim"], "build");
   const moduleLocations = options.moduleLocations ?? build.moduleLocations ?? "warn";
   if (moduleLocations !== "warn" && moduleLocations !== "error") throw new Error("build.moduleLocations must be warn or error");
   if (build.allowUnresolved !== undefined && (!Array.isArray(build.allowUnresolved) || !build.allowUnresolved.every((value) => typeof value === "string" && !/[\x00-\x1f]/.test(value)))) throw new Error("build.allowUnresolved must be an array of specifier patterns");
   if (build.bytecode !== undefined && build.bytecode !== false) throw new Error("Bytecode is not supported");
   if (build.minify !== undefined && typeof build.minify !== "boolean") throw new Error("build.minify must be boolean");
+  if (build.trim !== undefined && typeof build.trim !== "boolean") throw new Error("build.trim must be boolean");
+  if (build.trim && mode !== "compile") throw new Error("build.trim requires compile mode");
   if (build.sourcemap !== undefined && !["none", "external"].includes(String(build.sourcemap))) throw new Error("Supported sourcemaps: none, external");
   if (mode === "compile" && build.sourcemap && build.sourcemap !== "none") throw new Error("Compile mode does not support external sourcemaps");
   const runtime = config.runtime === undefined ? {} : object(config.runtime, "runtime");
@@ -440,6 +443,6 @@ export async function loadProject(options: BuildOptions, workspace?: Workspace):
     args: strings(config.args, "args"),
     assetMappings: assetMappings(config.assetMappings),
     assets: [...new Set([...strings(config.assets, "assets").map((p) => relativePath(p, "assets pattern")), ...(dataPath ? ["bunkodata"] : [])])],
-    build: { allowUnresolved: build.allowUnresolved as string[] | undefined, minify: build.minify as boolean | undefined ?? true, sourcemap: build.sourcemap as "none" | "external" | undefined ?? "none", define: { ...stringMap(build.define, "build.define"), ...stringMap(options.define, "define") } },
+    build: { allowUnresolved: build.allowUnresolved as string[] | undefined, minify: build.minify as boolean | undefined ?? true, sourcemap: build.sourcemap as "none" | "external" | undefined ?? "none", define: { ...stringMap(build.define, "build.define"), ...stringMap(options.define, "define") }, ...(build.trim ? { trim: true as const } : {}) },
   };
 }
