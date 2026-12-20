@@ -1,4 +1,4 @@
-# Unreleased
+# v0.12.12
 
 Compile mode accepts the experimental `build.trim` on a Bun 1.5 or later toolchain. It removes unused Bun and Node.js APIs from the executable and works for every target from any host; for `examples/compile` on linux/arm64 it reduced the compressed application layer from 78.87 MB to 41.97 MB. It is off by default and changes no existing cache key. See [compile mode](COMPILE.md#smaller-executables-experimental).
 

@@ -87,7 +87,7 @@ Bun 1.5 also added an experimental ahead-of-time compiler. `build.aot` passes `-
 - Bunko compiles the bundled output, not the TypeScript sources, so type annotations do not inform the generated code.
 - Bun documents behavior differences for ahead-of-time executables, including read-only built-in methods, interpreted `eval`, and slower steady-state throughput than the JIT for some servers. See [Bun's compatibility notes](https://bun.com/docs/compiler/compatibility).
 
-The authenticated runtime, the release revision check and the ELF checks apply unchanged. For `examples/compile` built on a linux/arm64 host with Bun 1.5.0, the compressed application layer measured 35.03 MB with `aot` and 8.78 MB with `aot` and `trim` together, against 78.87 MB by default; both variants passed `--verify-deterministic` and ran as containers. linux/amd64 and musl hosts have not been exercised, and no checked-in smoke test builds these variants.
+The authenticated runtime, the release revision check and the ELF checks apply unchanged. For `examples/compile` built on a linux/arm64 host with Bun 1.5.0, the compressed application layer measured 35.03 MB with `aot` and 8.78 MB with `aot` and `trim` together, against 78.87 MB by default; both variants passed `--verify-deterministic` and ran as containers. linux/amd64 was exercised only under emulation (35.89 MB and 8.88 MB), musl hosts have not been exercised, and no checked-in smoke test builds these variants.
 
 ## Validation
 
