@@ -50,11 +50,13 @@ export async function selectToolchain(path?: string): Promise<Toolchain> {
   return { path: executable, version: match[1]!, revision: match[2]! };
 }
 
-/** Bun's experimental executable options, validated against the selected toolchain. */
-export function experimentalCompileFlags(build: { trim?: true }, version: string): string[] {
-  // Bun 1.5 introduced --trim; an older toolchain would reject the flag with an unrelated usage error.
-  if (build.trim && !Bun.semver.satisfies(version, ">=1.5.0")) throw new Error("build.trim requires a Bun 1.5 or later toolchain");
-  return build.trim ? ["--trim"] : [];
+/** Bun's experimental executable options, validated against the selected toolchain and, for AOT, the host. */
+export function experimentalCompileFlags(build: { trim?: true; aot?: true }, version: string, architecture: string, host: { platform: string; arch: string } = process): string[] {
+  // Bun 1.5 introduced --trim and --aot; an older toolchain would reject the flags with an unrelated usage error.
+  for (const key of ["trim", "aot"] as const) if (build[key] && !Bun.semver.satisfies(version, ">=1.5.0")) throw new Error(`build.${key} requires a Bun 1.5 or later toolchain`);
+  // Bun's ahead-of-time compiler only emits machine code for the platform it runs on.
+  if (build.aot && (host.platform !== "linux" || host.arch !== (architecture === "amd64" ? "x64" : "arm64"))) throw new Error(`build.aot cannot cross-compile: run bunko on linux/${architecture} or remove build.aot (host is ${host.platform}/${host.arch})`);
+  return [...(build.trim ? ["--trim"] : []), ...(build.aot ? ["--aot"] : [])];
 }
 
 export async function bundle(project: Project, toolchain: Toolchain, root: string, log: (message: string) => void, contextRoot = root, syntax?: SyntaxCache, compileRuntime?: Awaited<ReturnType<typeof downloadRuntime>>): Promise<{ locations: LocationDiagnostics; outdir: string; entry: string; entrypoints?: Record<string, string>; inventory: InventoryEntry[]; inputs: string[] }> {
@@ -189,7 +191,7 @@ export async function bundle(project: Project, toolchain: Toolchain, root: strin
     if (!compileRuntime || compileRuntime.metadata.libc !== project.runtimeLibc || compileRuntime.metadata.version !== toolchain.version || compileRuntime.metadata.expectedRevision !== toolchain.revision || compileRuntime.metadata.cpu !== (project.platform.architecture === "amd64" ? "x64-baseline" : "aarch64")) throw new Error("Compile mode requires a verified matching Bun release runtime");
     const runtimePath = join(root, OUTPUT_DIRECTORY, "compile-runtime");
     await copyFile(compileRuntime.executable.source, runtimePath);
-    const experimental = experimentalCompileFlags(project.build, toolchain.version);
+    const experimental = experimentalCompileFlags(project.build, toolchain.version, project.platform.architecture);
     const executable = "bunko-app";
     const target = project.platform.architecture === "amd64" ? project.runtimeLibc === "musl" ? "bun-linux-x64-musl-baseline" : "bun-linux-x64-baseline" : project.runtimeLibc === "musl" ? "bun-linux-arm64-musl" : "bun-linux-arm64";
     let compiledSuccessfully = false;
@@ -197,7 +199,7 @@ export async function bundle(project: Project, toolchain: Toolchain, root: strin
       const compiled = spawn([toolchain.path, "build", `./${candidates[0]![0]}`, "--compile", ...(project.runtimeArgs.length ? [`--compile-exec-argv=${project.runtimeArgs.join(" ")}`] : []), `--target=${target}`, `--compile-executable-path=${runtimePath}`, ...(project.build.minify ? ["--minify"] : []), ...experimental, `--outfile=${executable}`, `--config=${join(root, OUTPUT_DIRECTORY, "bunfig.toml")}`, "--env=disable", "--no-env-file"],
         { cwd: outdir, env: { HOME: home, XDG_CONFIG_HOME: join(home, "config"), PATH: process.env.PATH ?? "", TZ: "UTC", LANG: "C", LC_ALL: "C" }, stdout: "pipe", stderr: "pipe" });
       const [, , code] = await Promise.all([drain(compiled.stdout), drain(compiled.stderr), compiled.exited]);
-      if (code) throw new Error(`Bun compile failed (exit ${code})`);
+      if (code) throw new Error(`Bun compile failed (exit ${code})${project.build.aot ? "; build.aot is experimental and also requires the host libc to match runtime.libc" : ""}`);
       compiledSuccessfully = true;
     } finally {
       if (compiledSuccessfully) await rm(runtimePath, { force: true });

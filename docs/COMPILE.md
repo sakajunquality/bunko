@@ -79,6 +79,16 @@ Trimming works for every supported target from any host, like the rest of compil
 
 The authenticated runtime, the release revision check and the ELF checks apply unchanged. For `examples/compile` on linux/arm64 with Bun 1.5.0, the compressed application layer measured 78.87 MB by default and 41.97 MB with `trim`; the trimmed build passed `--verify-deterministic` and ran as a container. Bunko's unit tests cover option validation only; the checked-in smoke tests do not build a trimmed image yet.
 
+## Ahead-of-time compilation (proof of concept)
+
+Bun 1.5 also added an experimental ahead-of-time compiler. `build.aot` passes `--aot`, which compiles the bundled JavaScript to machine code at build time and leaves the JIT out of the executable. Like `build.trim`, it is off by default, compile-only, needs a Bun 1.5 or later toolchain, and enters the application cache key only when enabled. It has these limits:
+
+- Bun's ahead-of-time compiler cannot cross-compile. Bunko must run on Linux with the target's architecture, and the build fails before compiling otherwise. The host libc must also match `runtime.libc`; Bun rejects a mismatch. A multi-platform build therefore needs one invocation per platform on a native host.
+- Bunko compiles the bundled output, not the TypeScript sources, so type annotations do not inform the generated code.
+- Bun documents behavior differences for ahead-of-time executables, including read-only built-in methods, interpreted `eval`, and slower steady-state throughput than the JIT for some servers. See [Bun's compatibility notes](https://bun.com/docs/compiler/compatibility).
+
+The authenticated runtime, the release revision check and the ELF checks apply unchanged. For `examples/compile` built on a linux/arm64 host with Bun 1.5.0, the compressed application layer measured 35.03 MB with `aot` and 8.78 MB with `aot` and `trim` together, against 78.87 MB by default; both variants passed `--verify-deterministic` and ran as containers. linux/amd64 and musl hosts have not been exercised, and no checked-in smoke test builds these variants.
+
 ## Validation
 
 The checked-in [compile smoke test](../test/compile-smoke.ts), run with `bun run test:compile-smoke`, checks deterministic compiled images, literal dynamic imports, declared runtime assets, architecture, and authenticated runtime revision by executing containers. [musl validation](MUSL.md#diagnostics-and-validation) also exercises compiled Alpine images. These require the repository's development dependencies and Docker in addition to the compiler prerequisites.
