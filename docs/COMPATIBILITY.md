@@ -52,7 +52,7 @@ rc.3 and later require GnuPG's `gpgv` for compile mode as well as runtime inject
 
 `--runtime-cache` and `--no-cache` apply to these authenticated runtime inputs. Every build verifies cached signature and archive bytes before application-cache lookup. Compile input metadata appears as `images[].compileRuntime` in reports, enters the application cache key, and contributes release archive and signed-checksum dependencies to provenance. SBOMs identify the embedded runtime using the archive checksum; the unmodified Bun executable checksum is not presented as the compiled application's file checksum. Runtime execution is only verified by a separate runtime test. Runtime notices and release source information are packaged under `.bunko-runtime` in the application directory.
 
-The compile stage honors `build.minify`; external sourcemaps and bytecode remain unsupported. See [Bun's executable documentation](https://bun.com/docs/bundler/executables), but use the supported-version tests as the compatibility boundary: current upstream documentation may describe later Bun releases.
+The compile stage honors `build.minify`, and on a Bun 1.5 or later toolchain the experimental `build.trim`; external sourcemaps and bytecode remain unsupported. See [Bun's executable documentation](https://bun.com/docs/bundler/executables), but use the supported-version tests as the compatibility boundary: current upstream documentation may describe later Bun releases.
 
 ## Runtime cache defaults
 

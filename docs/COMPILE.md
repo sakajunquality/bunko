@@ -67,6 +67,18 @@ Bun's own compiler supports more input forms than bunko currently exposes. In pa
 
 See [application compatibility](APPLICATION_COMPATIBILITY.md) and the [build contract](SPEC.md) for detailed input rules. A declared data file and an extra file emitted by the bundler are different cases: the former is explicitly packaged; the latter currently prevents compilation.
 
+## Smaller executables (experimental)
+
+Bun 1.5 added `--trim`, which removes the Bun and Node.js APIs the bundled program never calls. Bun labels it experimental. `build.trim` enables it; it is off by default, is accepted only in compile mode, and needs a Bun 1.5 or later toolchain, with an explicit error on an older one. It enters the application cache key only when enabled.
+
+```json
+{"bunko": {"mode": "compile", "build": {"trim": true}}}
+```
+
+Trimming works for every supported target from any host, like the rest of compile mode. It is decided from the bundled code: an API reached only through a computed name at run time may be missing, so run the image before relying on it.
+
+The authenticated runtime, the release revision check and the ELF checks apply unchanged. For `examples/compile` on linux/arm64 with Bun 1.5.0, the compressed application layer measured 78.87 MB by default and 41.97 MB with `trim`; the trimmed build passed `--verify-deterministic` and ran as a container. Bunko's unit tests cover option validation only; the checked-in smoke tests do not build a trimmed image yet.
+
 ## Validation
 
 The checked-in [compile smoke test](../test/compile-smoke.ts), run with `bun run test:compile-smoke`, checks deterministic compiled images, literal dynamic imports, declared runtime assets, architecture, and authenticated runtime revision by executing containers. [musl validation](MUSL.md#diagnostics-and-validation) also exercises compiled Alpine images. These require the repository's development dependencies and Docker in addition to the compiler prerequisites.
