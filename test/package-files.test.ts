@@ -195,6 +195,11 @@ test("resolver aliases of require and wrapped resolvers are recognized", () => {
   expect(resolveReferences('const req = require; req["re" + "solve"] = custom; req.resolve("t");\n', "x.js", () => false).map(({ local }) => local)).toEqual([false]);
   expect(resolveReferences('const req = require; req[key] = custom; req.resolve("u");\n', "x.js", () => false).map(({ local }) => local)).toEqual([false]);
   expect(resolveReferences('const req = require; req.cache = {}; req.resolve("v");\n', "x.js", () => false).map(({ local }) => local)).toEqual([true]);
+  // An unrelated computed write leaves resolvers alone; one on import.meta or a later alias of a resolver does not.
+  expect(resolveReferences('const cache = {}; cache[key] = value; require.resolve("w");\n', "x.js", () => false).map(({ local }) => local)).toEqual([true]);
+  expect(resolveReferences('import.meta[key] = value; import.meta.require.resolve("x");\n', "x.js", () => false).map(({ local }) => local)).toEqual([false]);
+  expect(resolveReferences('function f() { q[key] = value; }\nconst p = require; const q = p; require.resolve("y");\n', "x.js", () => false).map(({ local }) => local)).toEqual([false]);
+  expect(resolveReferences('require[key] = value; require.resolve("z");\n', "x.js", () => false).map(({ local }) => local)).toEqual([false]);
   // A CommonJS module may replace its own require.
   expect(resolveReferences('require = require("node:module").createRequire("/elsewhere/index.js");\nrequire.resolve("f");\n', "x.js", () => false).map(({ local }) => local)).toEqual([false]);
 });

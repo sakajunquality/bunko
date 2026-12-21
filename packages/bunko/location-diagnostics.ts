@@ -142,6 +142,8 @@ export function resolveReferences(code: string, file: string, kept: (specifier: 
   const declarations = new Map<Scope, Map<string, number>>(), requireAliases: Bindings = new Map();
   /** The module's own CommonJS require was replaced somewhere, so it may no longer resolve from this module. */
   let requireWritten = false, resolveOverridden = false;
+  /** Writes under a computed key that cannot be named, with the object written to. */
+  const unknownWrites: [Node, Node | null | undefined][] = [];
   /** `const alias = source` declarations, resolved after collection so a closure may copy a later declaration. */
   const copies: [Node, string, string][] = [];
   const write = (node: Node, name: string) => { mark(reassigned, node, name); if (name === "require" && !binding(node, name)) requireWritten = true; };
@@ -183,8 +185,12 @@ export function resolveReferences(code: string, file: string, kept: (specifier: 
     const written = is(node, "AssignmentExpression") ? node.left : (is(node, "ForOfStatement") || is(node, "ForInStatement")) ? node.left
       : is(node, "UpdateExpression") ? node.argument : is(node, "UnaryExpression") && node.operator === "delete" ? node.argument : undefined;
     // Replacing import.meta.require (or any object's require) is treated the same way.
-    // A computed key whose value is unknown may name either property.
-    if (written && memberTargets(written).some((target) => { const name = member(target)?.name; return name === undefined || name === "resolve" || name === "require"; })) resolveOverridden = true;
+    for (const target of written ? memberTargets(written) : []) {
+      const access = member(target)!;
+      if (access.name === "resolve" || access.name === "require") resolveOverridden = true;
+      // A computed key whose value is unknown may name either property; whether its object is a resolver is known once aliases are resolved.
+      else if (access.name === undefined) unknownWrites.push([target, unwrap(access.base)]);
+    }
     if (is(node, "UpdateExpression") && is(unwrap(node.argument), "Identifier")) write(node, (unwrap(node.argument) as { name: string }).name);
     if ((is(node, "ForOfStatement") || is(node, "ForInStatement")) && !is(node.left, "VariableDeclaration")) for (const name of targets(node.left)) write(node, name);
     // A parameter is a declaration too: a var of the same name shares its binding and its value from the caller.
@@ -212,6 +218,11 @@ export function resolveReferences(code: string, file: string, kept: (specifier: 
   for (let changed = true; changed;) {
     changed = false;
     for (const [node, alias, source] of copies) for (const roles of [created, metaAliases, requireAliases, reassigned]) if (marked(roles, node, source) && !marked(roles, node, alias)) { mark(roles, node, alias); changed = true; }
+  }
+  // Only a resolver or import.meta (whose require is one) can lose its resolve method through such a write.
+  for (const [at, base] of unknownWrites) {
+    if (is(base, "MetaProperty") || metaRequire(base)) resolveOverridden = true;
+    else if (is(base, "Identifier") && (binding(at, base.name) ? [created, metaAliases, requireAliases].some((roles) => marked(roles, at, base.name)) : base.name === "require")) resolveOverridden = true;
   }
   const found: ResolveReference[] = [];
   /** The call's result is what a `require(...)`, `import.meta.require(...)` or `import(...)` loads. */
