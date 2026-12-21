@@ -92,13 +92,16 @@ def main():
             raise RuntimeError("Registry tarball differs from the verified release candidate")
         with tarfile.open(archive) as tar:
             members = tar.getmembers()
-            if len(members) != len(expected) or {m.name for m in members} != expected or not all(m.isfile() for m in members):
+            # Packages since the isolated launcher add bunko.sh; earlier releases map the executable to bunko.js.
+            names = {m.name for m in members}
+            launcher = "package/bunko.sh" in names
+            if len(members) != len(names) or names - {"package/bunko.sh"} != expected or not all(m.isfile() for m in members):
                 raise RuntimeError("Unexpected npm package members; inspect current packaging before adapting the helper")
             cli_hash = hashlib.sha256(tar.extractfile("package/bunko.js").read()).hexdigest()
             metadata = json.load(tar.extractfile("package/package.json"))
         if metadata.get("version") != selected or metadata.get("name") != package:
             raise RuntimeError("Published package identity mismatch")
-        if metadata.get("scripts") or metadata.get("dependencies") or metadata.get("bin") != {"bunko": "bunko.js"}:
+        if metadata.get("scripts") or metadata.get("dependencies") or metadata.get("bin") != {"bunko": "bunko.sh" if launcher else "bunko.js"}:
             raise RuntimeError("Unexpected executable mapping, scripts or runtime dependencies")
         return cli_hash
 
@@ -110,7 +113,7 @@ def main():
     def check_installed(directory, selected):
         installed = directory / "node_modules/@sakajunquality/bunko/bunko.js"
         executable = directory / "node_modules/.bin/bunko"
-        if executable.resolve() != installed.resolve() or hashlib.sha256(installed.read_bytes()).hexdigest() != hashes[selected]:
+        if executable.resolve() not in (installed.resolve(), installed.with_name("bunko.sh").resolve()) or hashlib.sha256(installed.read_bytes()).hexdigest() != hashes[selected]:
             raise RuntimeError("Installed executable differs from verified release bytes")
         return str(executable)
 

@@ -168,7 +168,7 @@ runs:
         BUNKO_CACHE_ARCH: ${{ runner.arch }}
         # Expressions short-circuit, so hashFiles never runs (and never fails or times out) unless its result is used.
         BUNKO_CACHE_HASH: ${{ inputs.cache == 'github' && inputs.cache-key == '' && hashFiles(format('{0}/bun.lock', inputs.path), format('{0}/bun.lockb', inputs.path), format('{0}/**/package.json', inputs.path), '!**/node_modules/**') || '' }}
-      run: bun "$BUNKO_ACTION_PATH/cache.ts"
+      run: bun --no-env-file --config=/dev/null "$BUNKO_ACTION_PATH/cache.ts"
     - id: cache-restore
       if: steps.cache-plan.outputs.enabled == 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -231,7 +231,7 @@ runs:
         BUNKO_INPUT_REGISTRY_CONFIG: ${{ inputs.registry-config }}
         BUNKO_INPUT_OTEL: ${{ inputs.otel }}
         BUNKO_INPUT_SUMMARY: ${{ inputs.summary }}
-      run: bun "$BUNKO_ACTION_PATH/run.ts"
+      run: bun --no-env-file --config=/dev/null "$BUNKO_ACTION_PATH/run.ts"
     # --- GitHub Actions cache integration, save half (begin) ---
     # A failed build still persists the package download and asset caches; an exact restore already stores this immutable key.
     - name: Save the bunko cache

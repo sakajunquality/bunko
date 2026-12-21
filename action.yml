@@ -45,4 +45,4 @@ runs:
         INPUT_REPOSITORY: ${{ inputs.repository }}
         INPUT_TOKEN: ${{ inputs.token }}
         INPUT_DISTRIBUTION_DIRECTORY: ${{ inputs.distribution-directory }}
-      run: bun "$BUNKO_ACTION_PATH/scripts/setup.ts"
+      run: bun --no-env-file --config=/dev/null "$BUNKO_ACTION_PATH/scripts/setup.ts"

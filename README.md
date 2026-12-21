@@ -51,7 +51,7 @@ Projects with dependencies need a text `bun.lock`. From here, the [cookbook](doc
 | npm | `bunx @sakajunquality/bunko@0.12.13 version`, or `npm install -g @sakajunquality/bunko`. Bun must already be on PATH. See [npm distribution](docs/NPM_DISTRIBUTION.md). |
 | GitHub Actions | [`sakajunquality/setup-bunko`](https://github.com/marketplace/actions/setup-bunko) installs a checksum- and provenance-verified CLI; the [build Action](docs/CI.md) runs it and reports digests, timings and cache status. |
 | Container | `ghcr.io/sakajunquality/bunko:v0.12.13`, a nonroot image for GitLab CI, Cloud Build and Kubernetes Jobs. See [CLI container](docs/CLI_CONTAINER.md). |
-| Release assets | Download `bunko.js` with its checksums and signed provenance from the [v0.12.13 release](https://github.com/sakajunquality/bunko/releases/tag/v0.12.13) and run it with `bun ./bunko.js`. See [verifying a release](docs/RELEASE_PROVENANCE.md). |
+| Release assets | Download `bunko.js` with its checksums and signed provenance from the [v0.12.13 release](https://github.com/sakajunquality/bunko/releases/tag/v0.12.13) and run it with `bun --no-env-file --config=/dev/null ./bunko.js`, so the project's `bunfig.toml` and `.env` files are not applied to the CLI. See [verifying a release](docs/RELEASE_PROVENANCE.md). |
 
 The current published release is **v0.12.13**. The `main` branch can be ahead of it; [compatibility](docs/COMPATIBILITY.md) lists the Bun versions each release accepts.
 

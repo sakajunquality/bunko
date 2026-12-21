@@ -1,3 +1,4 @@
+import { isolationFlags } from "../packages/runtime/isolation.ts";
 import { verifyRelease } from "./verify-release.ts";
 import { appendFile, chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -119,7 +120,7 @@ export async function setup(options: SetupOptions) {
     if (exit || stderr || stdout !== `${tag.slice(1)}\n`) throw new Error("Downloaded CLI version does not match the requested release");
     const bin = join(root, "bin"); await mkdir(bin);
     const executable = join(bin, "bunko");
-    await writeFile(executable, `#!/bin/sh\nexec ${shellQuote(process.execPath)} ${shellQuote(join(root, "bunko.js"))} "$@"\n`, { flag: "wx", mode: 0o755 });
+    await writeFile(executable, `#!/bin/sh\nexec ${shellQuote(process.execPath)} ${isolationFlags.join(" ")} ${shellQuote(join(root, "bunko.js"))} "$@"\n`, { flag: "wx", mode: 0o755 });
     await chmod(executable, 0o755);
     return { root, bin, executable, version: tag.slice(1) };
   } catch (error) { await rm(root, { recursive: true, force: true }); throw error; }

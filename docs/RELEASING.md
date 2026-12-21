@@ -89,8 +89,8 @@ sha256sum --check SHA256SUMS
 # macOS
 shasum -a 256 --check SHA256SUMS
 
-bun ./bunko.js version
-bun ./bunko.js build /path/to/app --repo ghcr.io/OWNER
+bun --no-env-file --config=/dev/null ./bunko.js version
+bun --no-env-file --config=/dev/null ./bunko.js build /path/to/app --repo ghcr.io/OWNER
 ```
 
 The CLI file is portable between supported hosts. Use the supplied notices when redistributing it. Its bundled runtime has no external npm module requirement, but the applications being built still need their declared dependency installs and suitable Linux base images.

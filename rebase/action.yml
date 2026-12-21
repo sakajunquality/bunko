@@ -109,4 +109,4 @@ runs:
         BUNKO_INPUT_SMOKE_LOAD_TIMEOUT: ${{ inputs.smoke-load-timeout }}
         BUNKO_INPUT_DRY_RUN: ${{ inputs.dry-run }}
         BUNKO_INPUT_REPORT: ${{ inputs.report }}
-      run: bun "$GITHUB_ACTION_PATH/run.ts"
+      run: bun --no-env-file --config=/dev/null "$GITHUB_ACTION_PATH/run.ts"
