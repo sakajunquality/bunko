@@ -6,6 +6,12 @@
 
 This change adds no persisted format and leaves the cache identity of builds without `build.packageFiles` unchanged.
 
+A failed bundle now reports where Bun raised each error: `Bun build failed (exit 1): This require() expression will not be bundled because the argument is not a string literal (node_modules/express/lib/view.js:81:13)`. Before, only native packages were named, and finding any other computed `require()` meant re-running Bun's bundler by hand. For such a call outside a native package the message also names the two settings that accept it: `"build": {"allowUnresolved": [""]}` and `build.alias`.
+
+Data imports may name a file inside an installed package, such as `import manifest from "katex/package.json" with { type: "json" }`; they were limited to relative paths. The file is embedded like a relative data import and must lie inside the build input; a package in `bunko.external` keeps the import for the runtime. A rejected data import now names the importing file, the specifier and the loader.
+
+Bun loads the target of a literal `require.resolve("<package>/font.woff")` as a module, so a target that is not JavaScript failed with `Unsupported or invalid executable syntax`. The error now names the file, the call that passes it to `require.resolve` and the `build.packageFiles` entry that relocates it.
+
 # v0.13.0
 
 `build.alias` maps an exact module specifier to a project file that the bundler loads in its place, in bundle and compile mode. It lets an application stub a native addon or a development-only package that production never reaches, without a separate pre-bundling step. The mapping is recorded in the report's `buildParameters.alias` and is part of the application cache key. The compile-mode native addon error now mentions it. Native packages often load their platform binary through a computed `require()`, which Bun's bundler rejects before that check runs; when the failing file belongs to a package that ships a `.node` file or lists a platform-suffixed optional dependency, the `Bun build failed` error now names the package and gives the same advice (`build.alias`, or `bunko.external` in bundle mode).

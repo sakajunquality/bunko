@@ -73,6 +73,8 @@ export async function guardedBuild(options: WorkerOptions) {
     return posix.join(relocatedRoot!, owner.name, posix.relative(owner.directory, local));
   };
   const warned = new Set<string>(), flagged = new Set<string>();
+  // Bun loads the target of a literal require.resolve as a module; remember who named it, to explain a target that is not JavaScript.
+  const resolveCallers = new Map<string, string>();
   const validation = { parsed: 0, reused: 0, bytes: 0 };
   const result = await Bun.build({
     throw: false, entrypoints, splitting: options.entrypoints !== undefined, root: options.root,
@@ -96,6 +98,14 @@ export async function guardedBuild(options: WorkerOptions) {
         if (["js", "jsx", "ts", "tsx"].includes(loader)) {
           const code = contents.toString("utf8");
           const analysis = sourceAnalysis(code, path);
+          if (!/\.[cm]?[jt]sx?$/.test(path)) try { analysis(); } catch (error) {
+            // Bun gives the JavaScript loader to any file a bundled module passes to require.resolve, whatever it holds.
+            const owner = locationPackageDirectory(file), caller = resolveCallers.get(path);
+            if (!caller && !owner) throw error;
+            const advice = !owner ? "" : options.target === "node" ? ` Keep ${JSON.stringify(owner.name)} in bunko.external so the file stays in node_modules.`
+              : ` List ${JSON.stringify(owner.name)} in build.packageFiles with ${JSON.stringify(posix.relative(owner.directory, file))} so the call returns the shipped file, or keep the package in node_modules through bunko.external in bundle mode.`;
+            throw new Error(`${file} is not JavaScript, but Bun loads it as a module because ${caller ? `${caller} passes it to require.resolve()` : "bundled code passes it to require.resolve() or imports it without a data-loader attribute"}.${advice}`);
+          }
           if (options.target === "node") rejectBunRuntime(code, local, analysis);
           // Relocation replaces whole expressions with string literals, after validation has read the original source.
           const edits: { start: number; end: number; text: string }[] = [], unrelocated: LocationWarning[] = [];
@@ -137,6 +147,7 @@ export async function guardedBuild(options: WorkerOptions) {
               for (const call of resolveReferences(code, file, kept, analysis)) if (!relocatedCalls.has(call.start) && !first.has(call.specifier)) first.set(call.specifier, { code: "BUNKO_PACKAGE_RESOLVE", file, line: call.line, column: call.column, specifier: call.specifier });
               calls = [...first.values()];
             }
+            for (const call of calls) try { const target = await realpath(createRequire(path).resolve(call.specifier)); if (!resolveCallers.has(target)) resolveCallers.set(target, `${call.file}:${call.line}:${call.column}`); } catch { /* An unresolvable specifier loads nothing. */ }
             resolves.total += calls.length;
             resolves.warnings.push(...calls);
             resolves.warnings.sort((a, b) => a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line || a.column - b.column);
@@ -146,8 +157,17 @@ export async function guardedBuild(options: WorkerOptions) {
           dataImports.set(path, new Map(imports.map((item) => [item.specifier, item.loader])));
           validation.parsed++; validation.bytes += contents.length;
           for (const item of imports) {
-            if (!item.specifier.startsWith("./") && !item.specifier.startsWith("../")) throw new Error("Data import attributes require explicit relative file paths");
-            const target = await realpath(resolve(dirname(path), item.specifier));
+            const where = `${file} imports ${JSON.stringify(item.specifier)} with { type: ${JSON.stringify(item.loader)} }`;
+            let target: string;
+            if (item.specifier.startsWith("./") || item.specifier.startsWith("../")) target = await realpath(resolve(dirname(path), item.specifier)).catch(() => { throw new Error(`Data import does not exist: ${where}`); });
+            else {
+              // A file inside an installed package is named the way the package is imported; anything else (absolute paths, URLs, tsconfig paths) stays rejected.
+              if (!/^(?:@[a-zA-Z0-9_.-]+\/)?[a-zA-Z0-9_.-]+\/[^\x00-\x1f\\]+$/.test(item.specifier) || item.specifier.startsWith(".") || isBuiltin(item.specifier)) throw new Error(`Data import attributes require a relative file path or a file inside a package: ${where}`);
+              // A runtime external keeps the import, and its loader, for the runtime.
+              if (unrelocatable(item.specifier)) continue;
+              const replaced = aliases.get(item.specifier);
+              try { target = replaced ?? await realpath(Bun.resolveSync(item.specifier, dirname(path))); } catch { throw new Error(`Cannot resolve data import: ${where}`); }
+            }
             contained(target);
             if (executableEntries.has(target)) throw new Error("An entrypoint cannot also be a data import");
             const previous = dataLoaders.get(target);
@@ -210,14 +230,15 @@ if (import.meta.main) {
     // Keep each diagnostic separate, with the class Bun assigned it, so the caller
     // can tell a resolver failure from a build error that merely mentions one.
     // The source file lets the caller name the package a bundler error comes from.
-    if (!result.success) throw new AggregateError(result.logs.map((entry) => Object.assign(new Error(String(entry.message)), { name: String(entry.name || "BuildMessage"), file: typeof entry.position?.file === "string" ? entry.position.file : undefined })), "Bun build failed");
+    if (!result.success) throw new AggregateError(result.logs.map((entry) => Object.assign(new Error(String(entry.message)), { name: String(entry.name || "BuildMessage"), file: typeof entry.position?.file === "string" && entry.position.file ? entry.position.file : undefined,
+      line: Number.isSafeInteger(entry.position?.line) && entry.position!.line > 0 ? entry.position!.line : undefined, column: Number.isSafeInteger(entry.position?.column) && entry.position!.column > 0 ? entry.position!.column : undefined })), "Bun build failed");
     await Bun.write(resolve(directory, "meta.json"), JSON.stringify(result.metafile));
     await Bun.write(resolve(directory, "validation.json"), JSON.stringify(result.validation));
     await Bun.write(resolve(directory, "locations.json"), JSON.stringify(result.locations));
     await Bun.write(resolve(directory, "package-files.json"), JSON.stringify(result.packageFiles));
   } catch (error) {
     const diagnostics = error instanceof AggregateError
-      ? (error.errors as (Error & { file?: string })[]).map((entry) => ({ name: entry.name, message: entry.message, ...(entry.file ? { file: entry.file } : {}) }))
+      ? (error.errors as (Error & { file?: string; line?: number; column?: number })[]).map((entry) => ({ name: entry.name, message: entry.message, ...(entry.file ? { file: entry.file } : {}), ...(entry.file && entry.line ? { line: entry.line, ...(entry.column ? { column: entry.column } : {}) } : {}) }))
       : [{ name: error instanceof Error ? error.name : "Error", message: error instanceof Error ? error.message : "Build worker failed" }];
     const message = diagnostics.map((entry) => entry.message).join("; ");
     await Bun.write(resolve(directory, "errors.json"), JSON.stringify(diagnostics));
