@@ -4,9 +4,10 @@ import { supportedBunVersion, supportedBunRange } from "./bun-version.ts";
 import { runtimeELF, releaseRevision, type downloadRuntime } from "./runtime-download.ts";
 import { runtimeNotices } from "./runtime-notices.ts";
 import { locationHint, validateLocations, type LocationDiagnostics } from "./location-diagnostics.ts";
+import { parseAotWarnings, type AotDiagnostics } from "./aot-diagnostics.ts";
 import { workerCode } from "./worker-code.ts";
 import { packageLicense } from "./inventory.ts";
-import { copyFile, chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, chmod, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { isBuiltin } from "node:module";
 import { canonicalJSON, object } from "../oci/digest.ts";
@@ -59,7 +60,7 @@ export function experimentalCompileFlags(build: { trim?: true; aot?: true }, ver
   return [...(build.trim ? ["--trim"] : []), ...(build.aot ? ["--aot"] : [])];
 }
 
-export async function bundle(project: Project, toolchain: Toolchain, root: string, log: (message: string) => void, contextRoot = root, syntax?: SyntaxCache, compileRuntime?: Awaited<ReturnType<typeof downloadRuntime>>): Promise<{ locations: LocationDiagnostics; outdir: string; entry: string; entrypoints?: Record<string, string>; inventory: InventoryEntry[]; inputs: string[] }> {
+export async function bundle(project: Project, toolchain: Toolchain, root: string, log: (message: string) => void, contextRoot = root, syntax?: SyntaxCache, compileRuntime?: Awaited<ReturnType<typeof downloadRuntime>>): Promise<{ locations: LocationDiagnostics; aotWarnings?: AotDiagnostics; outdir: string; entry: string; entrypoints?: Record<string, string>; inventory: InventoryEntry[]; inputs: string[] }> {
   const outdir = join(root, OUTPUT_DIRECTORY, "out");
   await mkdir(outdir, { recursive: true });
   const home = join(root, OUTPUT_DIRECTORY, "home");
@@ -195,11 +196,15 @@ export async function bundle(project: Project, toolchain: Toolchain, root: strin
     const experimental = experimentalCompileFlags(project.build, toolchain.version, project.platform.architecture);
     const executable = "bunko-app";
     const target = project.platform.architecture === "amd64" ? project.runtimeLibc === "musl" ? "bun-linux-x64-musl-baseline" : "bun-linux-x64-baseline" : project.runtimeLibc === "musl" ? "bun-linux-arm64-musl" : "bun-linux-arm64";
-    let compiledSuccessfully = false;
+    let compiledSuccessfully = false, aotWarnings: AotDiagnostics | undefined;
     try {
       const compiled = spawn([toolchain.path, "build", `./${candidates[0]![0]}`, "--compile", ...(project.runtimeArgs.length ? [`--compile-exec-argv=${project.runtimeArgs.join(" ")}`] : []), `--target=${target}`, `--compile-executable-path=${runtimePath}`, ...(project.build.minify ? ["--minify"] : []), ...experimental, `--outfile=${executable}`, `--config=${join(root, OUTPUT_DIRECTORY, "bunfig.toml")}`, "--env=disable", "--no-env-file"],
         { cwd: outdir, env: { HOME: home, XDG_CONFIG_HOME: join(home, "config"), PATH: process.env.PATH ?? "", TZ: "UTC", LANG: "C", LC_ALL: "C" }, stdout: "pipe", stderr: "pipe" });
-      const [, , code] = await Promise.all([drain(compiled.stdout), drain(compiled.stderr), compiled.exited]);
+      // The AOT compiler prints a source excerpt per warning, which for a minified bundle is the whole program on one line.
+      // Its output is therefore held back and replaced by one line per warning; a failed compile still shows it unchanged.
+      const [, held, code] = await Promise.all([drain(compiled.stdout), project.build.aot ? new Response(compiled.stderr).text() : drain(compiled.stderr).then(() => ""), compiled.exited]);
+      if (code && held) log(held);
+      if (!code && project.build.aot) aotWarnings = parseAotWarnings(held, [outdir, await realpath(outdir)]);
       if (code) throw new Error(`Bun compile failed (exit ${code})${project.build.aot ? "; build.aot is experimental and also requires the host libc to match runtime.libc" : ""}`);
       compiledSuccessfully = true;
     } finally {
@@ -217,7 +222,7 @@ export async function bundle(project: Project, toolchain: Toolchain, root: strin
     await mkdir(notices, { recursive: true });
     await writeFile(join(notices, "LICENSE.md"), runtimeNotices[toolchain.version]!);
     await writeFile(join(notices, "SOURCE.json"), canonicalJSON({ version: compileRuntime.metadata.version, revision: compileRuntime.metadata.releaseRevision, source: `https://github.com/oven-sh/bun/tree/${compileRuntime.metadata.releaseRevision}`, archive: compileRuntime.metadata.url, archiveDigest: compileRuntime.metadata.archiveDigest }));
-    return { locations, outdir, inventory, inputs: [...inputs].map((path) => relative(contextRoot, path)), entry: executable };
+    return { locations, aotWarnings, outdir, inventory, inputs: [...inputs].map((path) => relative(contextRoot, path)), entry: executable };
   }
   return { locations, outdir, entrypoints, inventory, inputs: [...inputs].map((path) => relative(contextRoot, path)), entry: relative(outdir, resolve(outdir, candidates[0]![0])) };
 }

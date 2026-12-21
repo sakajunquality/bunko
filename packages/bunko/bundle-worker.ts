@@ -1,7 +1,8 @@
 import { rejectBunRuntime } from "./node-syntax.ts";
 import { sourceAnalysis } from "./source-analysis.ts";
-import { moduleLocations, diagnosticLimit, locationPackage, locationPackages, type LocationDiagnostics } from "./location-diagnostics.ts";
+import { moduleLocations, packageResolves, diagnosticLimit, locationPackage, locationPackages, type LocationDiagnostics, type ResolveWarning } from "./location-diagnostics.ts";
 import { readFile, realpath } from "node:fs/promises";
+import { isBuiltin } from "node:module";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { rejectApplicationImports, rejectMacroSyntax } from "./syntax.ts";
 import { validateInputTsconfig } from "./tsconfig.ts";
@@ -36,6 +37,10 @@ export async function guardedBuild(options: WorkerOptions) {
     return local;
   }
   const locations: LocationDiagnostics = { total: 0, warnings: [] };
+  const resolves = { total: 0, warnings: [] as ResolveWarning[] };
+  // Builtins and runtime externals keep a resolvable location in the image.
+  const externals = new Set(options.external);
+  const kept = (specifier: string) => isBuiltin(specifier) || externals.has(specifier.split("/").slice(0, specifier.startsWith("@") ? 2 : 1).join("/"));
   const warned = new Set<string>(), flagged = new Set<string>();
   const validation = { parsed: 0, reused: 0, bytes: 0 };
   const result = await Bun.build({
@@ -65,6 +70,11 @@ export async function guardedBuild(options: WorkerOptions) {
             locations.warnings.push(...warnings);
             locations.warnings.sort((a, b) => a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line || a.column - b.column);
             locations.warnings.length = Math.min(locations.warnings.length, diagnosticLimit);
+            const calls = packageResolves(code, local.split(sep).join("/"), kept, analysis);
+            resolves.total += calls.length;
+            resolves.warnings.push(...calls);
+            resolves.warnings.sort((a, b) => a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line || a.column - b.column);
+            resolves.warnings.length = Math.min(resolves.warnings.length, diagnosticLimit);
           }
           const imports = rejectMacroSyntax(code, path, analysis);
           dataImports.set(path, new Map(imports.map((item) => [item.specifier, item.loader])));
@@ -114,6 +124,7 @@ export async function guardedBuild(options: WorkerOptions) {
     }
     locations.packages = locationPackages(flagged, options.dependencies ?? [], edges);
   }
+  if (resolves.total) locations.resolves = resolves;
   return Object.assign(result, { validation, locations });
 }
 

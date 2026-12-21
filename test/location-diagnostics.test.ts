@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { locationHint, locationPackage, locationPackages, moduleLocations, validateLocations } from "../packages/bunko/location-diagnostics.ts";
+import { locationHint, locationPackage, locationPackages, moduleLocations, packageResolves, validateLocations } from "../packages/bunko/location-diagnostics.ts";
 import { guardedBuild } from "../packages/bunko/bundle-worker.ts";
 import { build } from "../packages/bunko/build.ts";
 import { baseLayout, project, temporary } from "./helpers.ts";
@@ -172,4 +172,46 @@ for (const minify of [false, true]) test(`embedded CommonJS snapshot paths fail 
   manifest.bunko.external = ["fixture-msg"];
   await writeFile(join(f.source, "package.json"), JSON.stringify(manifest));
   await build({ ...options, output: join(root, "external"), verifyDeterministic: true });
+});
+
+test("package-resolve analysis reports literal require.resolve calls for packages the bundle no longer ships", () => {
+  const kept = (specifier: string) => specifier === "node:path" || specifier === "kept" || specifier.startsWith("kept/");
+  expect(packageResolves(`// require.resolve("comment")
+    const text = 'require.resolve("string")';
+    require.resolve("./relative"); require.resolve("/absolute"); require.resolve(name); require.resolve("node:path");
+    require.resolve("kept"); require.resolve("kept/package.json"); other.resolve("pkg"); resolve("pkg");
+  `, "src/input.js", kept)).toEqual([]);
+  const warnings = packageResolves('const a = require.resolve("google-gax");\nrequire.resolve("@scope/api/package.json", {}); require?.resolve(`google-gax`);', "node_modules/google-gax/build/src/grpc.js", kept);
+  expect(warnings).toEqual([
+    { code: "BUNKO_PACKAGE_RESOLVE", file: "node_modules/google-gax/build/src/grpc.js", line: 1, column: 11, specifier: "google-gax" },
+    { code: "BUNKO_PACKAGE_RESOLVE", file: "node_modules/google-gax/build/src/grpc.js", line: 2, column: 1, specifier: "@scope/api/package.json" },
+  ]);
+  expect(validateLocations({ total: 0, warnings: [], resolves: { total: 2, warnings } }).resolves!.total).toBe(2);
+  for (const resolves of [{ total: 0, warnings: [] }, { total: 1, warnings: [] }, { total: 1, warnings: [{ ...warnings[0], file: "/host/file.js" }] }, { total: 1, warnings: [{ ...warnings[0], code: "BUNKO_MODULE_LOCATION" }] }, { total: 2, warnings: [warnings[0], warnings[0]] }]) expect(() => validateLocations({ total: 0, warnings: [], resolves })).toThrow(/package-resolve/);
+});
+
+test("builds report a dependency that locates its own package, replay it from the cache and fail under build.packageResolves", async () => {
+  const root = await fixture(), f = await dependencyFixture(root, false), base = await baseLayout(join(root, "base"));
+  await writeFile(join(f.cache, "fixture-msg@1.0.0@@@1/index.js"), 'module.exports = () => require("node:path").dirname(require.resolve("fixture-msg"));');
+  const manifest = JSON.parse(await readFile(join(f.source, "package.json"), "utf8"));
+  const options = { path: f.source, baseLayout: base, installCache: f.cache, cacheDir: join(root, "cache"), registryCache: false, gitMetadata: false, push: false };
+  const expected = { total: 1, warnings: [{ code: "BUNKO_PACKAGE_RESOLVE" as const, file: "node_modules/.bun/fixture-msg@1.0.0/node_modules/fixture-msg/index.js", line: 1, column: 53, specifier: "fixture-msg" }] };
+  for (const output of ["cold", "warm"]) {
+    let logs = "";
+    const result = await build({ ...options, output: join(root, output), log: (text) => { logs += text; } });
+    if (output === "warm") expect(result.cache.some((c) => c.kind === "app" && c.status === "local")).toBe(true);
+    expect(result.images[0]!.locations!.resolves).toEqual(expected);
+    expect(logs).toContain('ship them with assets or assetMappings and point the code at that path. In bundle mode the package can instead stay in node_modules through bunko.external.\nBUNKO_PACKAGE_RESOLVE node_modules/.bun/fixture-msg@1.0.0/node_modules/fixture-msg/index.js:1:53 ("fixture-msg")\n');
+  }
+  // The policy is not part of the application identity: the cached output is reused and still fails.
+  manifest.bunko.build = { packageResolves: "error" };
+  await writeFile(join(f.source, "package.json"), JSON.stringify(manifest));
+  await expect(build({ ...options, output: join(root, "error") })).rejects.toThrow("Package-resolve diagnostics fail this build (build.packageResolves=error): 1 flagged call");
+  manifest.bunko.build = { packageResolves: "strict" };
+  await writeFile(join(f.source, "package.json"), JSON.stringify(manifest));
+  await expect(build({ ...options, output: join(root, "invalid") })).rejects.toThrow("build.packageResolves must be warn or error");
+  // A runtime external keeps its files in node_modules, so the call resolves and nothing is reported.
+  manifest.bunko.build = { packageResolves: "error" }; manifest.bunko.external = ["fixture-msg"];
+  await writeFile(join(f.source, "package.json"), JSON.stringify(manifest));
+  expect((await build({ ...options, output: join(root, "external") })).images[0]!.locations!.resolves).toBeUndefined();
 });

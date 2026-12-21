@@ -26,7 +26,8 @@ import { installNetworkEnvironment, npmCertificate } from "./install-network.ts"
 import { installCachePath } from "./install-cache.ts";
 import { downloadRuntime, runtimeCachePath, type InjectedRuntime } from "./runtime-download.ts";
 import { applyLayers, assertRuntimeBase, baseFilesystem, injectedLayer, type BaseFilesystem } from "./runtime-layer.ts";
-import { locationHint, locationMessage, type LocationDiagnostics } from "./location-diagnostics.ts";
+import { locationHint, locationMessage, resolveMessage, type LocationDiagnostics } from "./location-diagnostics.ts";
+import { aotFailures, aotSummary, type AotDiagnostics } from "./aot-diagnostics.ts";
 import { imageMapping, normalizeAssetContexts, stageAssetMappings, type AssetMaterial } from "./asset-contexts.ts";
 import { assetCachePath } from "./asset-cache.ts";
 import { validateCacheOptions } from "./cache-options.ts";
@@ -81,6 +82,8 @@ export interface PlatformResult {
   runtime?: InjectedRuntime;
   compileRuntime?: Omit<InjectedRuntime, "path">;
   locations?: LocationDiagnostics;
+  /** build.aot only: the ahead-of-time compiler's warnings, replayed from the application cache on a hit. */
+  aotWarnings?: AotDiagnostics;
   baseInventory?: { described: string[]; namespace: string; digest: Digest; artifactDigest: Digest; reference: string };
   entrypoints?: Record<string, string>;
   bundledInventory?: InventoryEntry[];
@@ -523,13 +526,13 @@ async function prepareBuild(options: BuildOptions, context: BuildContext): Promi
           aliases: await assetInputs(aliases), ...dependencyInputs(plan, toolchain, platform, base.descriptor.digest, project) });
         const namedOutputs = project.entrypoints ? Object.fromEntries(Object.entries(project.entrypoints).map(([name, path]) => [name, project.mode === "source" ? join(project.targetPath, path) : path.replace(/\.[^.]+$/, project.runtimeKind === "node" ? ".mjs" : ".js")])) : undefined;
         const appHit = await cache.get(appKey, "app", options.appCache === false || options.verifyDeterministic, { destination: project.workdir, platform, ...(namedOutputs ? { application: { entry: namedOutputs[project.defaultEntrypoint!]!, entrypoints: namedOutputs } } : {}) });
-        let application: { locations?: LocationDiagnostics; entry: string; entrypoints?: Record<string, string>; inventory: InventoryEntry[] };
+        let application: { locations?: LocationDiagnostics; aotWarnings?: AotDiagnostics; entry: string; entrypoints?: Record<string, string>; inventory: InventoryEntry[] };
         let app: Awaited<ReturnType<typeof fileEntries>>;
         let applicationMetadata: CacheRecord["application"];
         let cacheable = true;
         if (appHit) {
           applicationMetadata = appHit.application!;
-          application = { locations: applicationMetadata.locations, entry: applicationMetadata.entry, entrypoints: applicationMetadata.entrypoints, inventory: appHit.inventory };
+          application = { locations: applicationMetadata.locations, aotWarnings: applicationMetadata.aotWarnings, entry: applicationMetadata.entry, entrypoints: applicationMetadata.entrypoints, inventory: appHit.inventory };
           app = applicationMetadata.entries.map((entry) => entry.type === "file" ? { ...entry, type: "file" as const, content: Buffer.alloc(0) } : { ...entry, type: "directory" as const });
           log(`Reusing application output (${platform.architecture})\n`);
         } else {
@@ -577,7 +580,7 @@ async function prepareBuild(options: BuildOptions, context: BuildContext): Promi
             });
             for (const entry of Object.values(built.entrypoints ?? { default: built.entry })) if (!app.some((file) => file.type === "file" && file.path === `${prefix}/${entry}`)) throw new Error("Asset exclusion removed an application entrypoint");
           }
-          applicationMetadata = { locations: built.locations, entry: built.entry, entrypoints: built.entrypoints, entries: app.map((entry) => ({ path: entry.path, type: entry.type as "file" | "directory" })) };
+          applicationMetadata = { locations: built.locations, ...("aotWarnings" in built && built.aotWarnings ? { aotWarnings: built.aotWarnings } : {}), entry: built.entry, entrypoints: built.entrypoints, entries: app.map((entry) => ({ path: entry.path, type: entry.type as "file" | "directory" })) };
         }
         if (iteration === 1 && index === 0 && application.locations) {
           if (application.locations.total) log(`${locationMessage}\n`);
@@ -585,7 +588,22 @@ async function prepareBuild(options: BuildOptions, context: BuildContext): Promi
           if (application.locations.total > application.locations.warnings.length) log(`BUNKO_MODULE_LOCATION: ${application.locations.total - application.locations.warnings.length} additional warnings omitted\n`);
           const hint = locationHint(application.locations.packages);
           if (hint) log(`${hint}\n`);
+          const resolves = application.locations.resolves;
+          if (resolves) {
+            log(`${resolveMessage}${project.mode === "compile" ? "" : " In bundle mode the package can instead stay in node_modules through bunko.external."}\n`);
+            for (const warning of resolves.warnings) log(`${warning.code} ${warning.file}:${warning.line}:${warning.column} (${JSON.stringify(warning.specifier)})\n`);
+            if (resolves.total > resolves.warnings.length) log(`BUNKO_PACKAGE_RESOLVE: ${resolves.total - resolves.warnings.length} additional warnings omitted\n`);
+          }
           if (application.locations.total && project.moduleLocations === "error") throw new Error(`Module-location diagnostics fail this build (build.moduleLocations=error): ${application.locations.total} flagged reference${application.locations.total === 1 ? "" : "s"}`);
+        }
+        if (iteration === 1 && index === 0 && application.locations?.resolves && project.packageResolves === "error") throw new Error(`Package-resolve diagnostics fail this build (build.packageResolves=error): ${application.locations.resolves.total} flagged call${application.locations.resolves.total === 1 ? "" : "s"}`);
+        if (iteration === 1 && application.aotWarnings?.total) {
+          // Replayed on a cache hit as well: these warnings describe code that can throw at run time.
+          for (const warning of application.aotWarnings.warnings) log(`${warning.code}${warning.file ? ` ${warning.file}:${warning.line}:${warning.column}` : ""} ${warning.message}\n`);
+          if (application.aotWarnings.total > application.aotWarnings.warnings.length) log(`${application.aotWarnings.total - application.aotWarnings.warnings.length} additional AOT compiler warnings omitted\n`);
+          log(`AOT compiler warnings (${platform.architecture}): ${aotSummary(application.aotWarnings)}\n`);
+          const failing = aotFailures(application.aotWarnings, project.aotWarnings);
+          if (failing.length) throw new Error(`AOT compiler warnings fail this build (build.aotWarnings): ${failing.join(", ")}`);
         }
         // Reserve runtime namespaces even when the corresponding trees are lazy. The comparison is
         // case-insensitive because assertNoLayerCollision rejects case-colliding paths, and a
@@ -629,7 +647,7 @@ async function prepareBuild(options: BuildOptions, context: BuildContext): Promi
         if (iteration === 1) for (const missing of capabilities.missingFromBase) log(`BUNKO_MISSING_BASE_LIBRARY: base lacks ${missing.name}, required by ${missing.requiredBy}; application libraries outside its RUNPATH/RPATH and runtime loader compatibility remain unchecked\n`);
         const baseMetadata = baseInventories[index];
         const compileRuntime = compileRuntimes[index] ? (({ path, ...metadata }) => metadata)(compileRuntimes[index]!.metadata) : undefined;
-        result.push({ ...(project.runtimeKind === "node" ? { nodeRuntime: { version: project.nodeVersion!, path: project.bunPath, verified: false as const } } : {}), baseCapabilities: capabilities, runtimeCA: ca?.metadata, compileRuntime, runtime: runtime?.metadata, locations: application.locations, entrypoints: application.entrypoints ? Object.fromEntries(Object.entries(application.entrypoints).map(([name, path]) => [name, `${project.workdir}/${path}`])) : undefined, baseInventory: baseMetadata ? { described: baseMetadata.described, namespace: baseMetadata.document.documentNamespace as string, digest: baseMetadata.payload.digest, artifactDigest: baseMetadata.manifest.digest, reference: baseMetadata.reference! } : undefined, platform, manifest: image.manifest, config: image.config, layers, baseDigest: base.descriptor.digest, inventory, native, bundledInventory: application.inventory, closure: closureSizes, dependencyArtifact: dependencyArtifactDigest, ...(vendoredReport ? { vendored: vendoredReport } : {}) });
+        result.push({ ...(project.runtimeKind === "node" ? { nodeRuntime: { version: project.nodeVersion!, path: project.bunPath, verified: false as const } } : {}), baseCapabilities: capabilities, runtimeCA: ca?.metadata, compileRuntime, runtime: runtime?.metadata, locations: application.locations, ...(application.aotWarnings ? { aotWarnings: application.aotWarnings } : {}), entrypoints: application.entrypoints ? Object.fromEntries(Object.entries(application.entrypoints).map(([name, path]) => [name, `${project.workdir}/${path}`])) : undefined, baseInventory: baseMetadata ? { described: baseMetadata.described, namespace: baseMetadata.document.documentNamespace as string, digest: baseMetadata.payload.digest, artifactDigest: baseMetadata.manifest.digest, reference: baseMetadata.reference! } : undefined, platform, manifest: image.manifest, config: image.config, layers, baseDigest: base.descriptor.digest, inventory, native, bundledInventory: application.inventory, closure: closureSizes, dependencyArtifact: dependencyArtifactDigest, ...(vendoredReport ? { vendored: vendoredReport } : {}) });
         }, platform);
       }
       return result;
