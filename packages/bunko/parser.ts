@@ -1,4 +1,4 @@
-/*! @babel/types 7.29.15, @babel/helper-string-parser 7.29.20, @babel/helper-validator-identifier 7.29.7
+/*! @babel/types 7.29.20, @babel/helper-string-parser 7.29.20, @babel/helper-validator-identifier 7.29.20
 MIT License
 
 Copyright (c) 2014-present Sebastian McKenzie and other contributors
@@ -22,7 +22,7 @@ LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 */
-/*! @babel/parser 7.29.14
+/*! @babel/parser 7.29.19
 Copyright (C) 2012-2014 by various contributors (see AUTHORS)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
