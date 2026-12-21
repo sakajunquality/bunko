@@ -34,7 +34,7 @@ function bundleDiagnostics(value: unknown): BundleDiagnostic[] {
  * commonly load their platform binary that way. Name such a package and say what the mode allows.
  * A package counts as native when it ships a `.node` file or lists a platform-suffixed optional dependency.
  */
-export async function nativeRequireHint(diagnostics: BundleDiagnostic[], contextRoot: string, mode: Project["mode"]): Promise<string | undefined> {
+export async function nativeRequireHint(diagnostics: BundleDiagnostic[], contextRoot: string, mode: Project["mode"], declared: readonly string[] = []): Promise<string | undefined> {
   const names = new Set<string>();
   for (const entry of diagnostics) {
     if (!entry.file || !entry.message.includes("will not be bundled because the argument is not a string literal")) continue;
@@ -49,10 +49,13 @@ export async function nativeRequireHint(diagnostics: BundleDiagnostic[], context
     if (shipped) names.add(name);
   }
   if (!names.size) return undefined;
-  const quoted = [...names].sort().map((name) => JSON.stringify(name)).join(", ");
+  const quoted = [...names].sort().map((name) => JSON.stringify(name)).join(", "), one = names.size === 1;
+  // bunko.external accepts declared production dependencies only; a transitive package is kept by externalizing what loads it.
+  const transitive = [...names].some((name) => !declared.includes(name));
+  const external = transitive ? `the declared ${one ? "dependency that loads it" : "dependencies that load them"}` : one ? "it" : "them";
   return mode === "compile"
-    ? `${quoted} ${names.size === 1 ? "loads its" : "load their"} native addon through a computed require(), which compile mode cannot package. Replace ${names.size === 1 ? "it" : "them"} with a stub through build.alias, or use bundle mode with the package in bunko.external, or source mode`
-    : `${quoted} ${names.size === 1 ? "loads its" : "load their"} native addon through a computed require(). Add ${names.size === 1 ? "it" : "them"} to bunko.external so the package stays in node_modules, or replace ${names.size === 1 ? "it" : "them"} with a stub through build.alias`;
+    ? `${quoted} ${one ? "loads its" : "load their"} native addon through a computed require(), which compile mode cannot package. Replace ${one ? "it" : "them"} with a stub through build.alias, or use bundle mode with ${transitive ? external : "the package"} in bunko.external, or source mode`
+    : `${quoted} ${one ? "loads its" : "load their"} native addon through a computed require(). Add ${external} to bunko.external so the package stays in node_modules, or replace ${one ? "it" : "them"} with a stub through build.alias`;
 }
 
 /**
@@ -118,7 +121,7 @@ export async function bundle(project: Project, toolchain: Toolchain, root: strin
     const errors = Bun.file(join(root, OUTPUT_DIRECTORY, "errors.json"));
     const diagnostics = await errors.exists() ? bundleDiagnostics(await errors.json()) : [];
     const detail = diagnostics.map((entry) => entry.message).join("; ").slice(0, 8192);
-    const hint = await nativeRequireHint(diagnostics, contextRoot, project.mode);
+    const hint = await nativeRequireHint(diagnostics, contextRoot, project.mode, dependencies);
     throw Object.assign(new Error(`Bun build failed (exit ${exit})${detail ? `: ${detail}` : ""}${hint ? `. ${hint}` : ""}`), { diagnostics });
   }
   if (syntax) {
