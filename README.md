@@ -27,19 +27,19 @@ You need [Bun](https://bun.sh) `>=1.4.2 <1.6` on Linux or macOS, and a project w
 Build it into a local OCI layout. No Docker, no registry:
 
 ```sh
-bunx @sakajunquality/bunko@0.12.13 build . --push=false --oci-layout ./image
+bunx @sakajunquality/bunko@0.13.0 build . --push=false --oci-layout ./image
 ```
 
 Publish it to a registry you are already logged in to. This prints one `ghcr.io/OWNER/hello@sha256:...` line:
 
 ```sh
-bunx @sakajunquality/bunko@0.12.13 build . --repo ghcr.io/OWNER
+bunx @sakajunquality/bunko@0.13.0 build . --repo ghcr.io/OWNER
 ```
 
 Or load it into a local Docker daemon and run the tag it prints (add `--platform linux/arm64` on Apple Silicon):
 
 ```sh
-bunx @sakajunquality/bunko@0.12.13 build . --local
+bunx @sakajunquality/bunko@0.13.0 build . --local
 ```
 
 Projects with dependencies need a text `bun.lock`. From here, the [cookbook](docs/COOKBOOK.md) has configuration snippets by task and the [usage overview](docs/USAGE.md) tours every workflow.
@@ -48,12 +48,12 @@ Projects with dependencies need a text `bun.lock`. From here, the [cookbook](doc
 
 | Channel | How |
 | --- | --- |
-| npm | `bunx @sakajunquality/bunko@0.12.13 version`, or `npm install -g @sakajunquality/bunko`. Bun must already be on PATH. See [npm distribution](docs/NPM_DISTRIBUTION.md). |
+| npm | `bunx @sakajunquality/bunko@0.13.0 version`, or `npm install -g @sakajunquality/bunko`. Bun must already be on PATH. See [npm distribution](docs/NPM_DISTRIBUTION.md). |
 | GitHub Actions | [`sakajunquality/setup-bunko`](https://github.com/marketplace/actions/setup-bunko) installs a checksum- and provenance-verified CLI; the [build Action](docs/CI.md) runs it and reports digests, timings and cache status. |
-| Container | `ghcr.io/sakajunquality/bunko:v0.12.13`, a nonroot image for GitLab CI, Cloud Build and Kubernetes Jobs. See [CLI container](docs/CLI_CONTAINER.md). |
-| Release assets | Download `bunko.js` with its checksums and signed provenance from the [v0.12.13 release](https://github.com/sakajunquality/bunko/releases/tag/v0.12.13) and run it with `bun --no-env-file --config=/dev/null ./bunko.js`, so the project's `bunfig.toml` and `.env` files are not applied to the CLI. See [verifying a release](docs/RELEASE_PROVENANCE.md). |
+| Container | `ghcr.io/sakajunquality/bunko:v0.13.0`, a nonroot image for GitLab CI, Cloud Build and Kubernetes Jobs. See [CLI container](docs/CLI_CONTAINER.md). |
+| Release assets | Download `bunko.js` with its checksums and signed provenance from the [v0.13.0 release](https://github.com/sakajunquality/bunko/releases/tag/v0.13.0) and run it with `bun --no-env-file --config=/dev/null ./bunko.js`, so the project's `bunfig.toml` and `.env` files are not applied to the CLI. See [verifying a release](docs/RELEASE_PROVENANCE.md). |
 
-The current published release is **v0.12.13**. The `main` branch can be ahead of it; [compatibility](docs/COMPATIBILITY.md) lists the Bun versions each release accepts.
+The current published release is **v0.13.0**. The `main` branch can be ahead of it; [compatibility](docs/COMPATIBILITY.md) lists the Bun versions each release accepts.
 
 ## What it does
 
