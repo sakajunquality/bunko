@@ -2,6 +2,6 @@ steps:
   - name: ubuntu:24.04@sha256:33ceb71981b602c1a7443a53469e4dba065f7503eab3078a2d7a57a2ab987517
     entrypoint: bash
     args: [-c, 'mkdir -p /workspace/output && chown 65532:65532 /workspace/output']
-  - name: ghcr.io/sakajunquality/bunko@sha256:e580b3110d35aa9bb462b1fe97bb52a98e4910886adbdd66f2afea40b0dfafc1
+  - name: ghcr.io/sakajunquality/bunko@sha256:6acc4cf2756f69760d6151b852e9e189af00ee7e174d640a6f725e36cbfcace2
     env: [HOME=/tmp/bunko-home, XDG_CACHE_HOME=/tmp/bunko-cache]
     args: [build, /workspace, --push=false, --oci-layout, /workspace/output/image, --report, /workspace/output/report.json]
