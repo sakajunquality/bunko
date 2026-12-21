@@ -120,6 +120,27 @@ export function moduleLocations(code: string, file: string, analysis?: () => Sou
   return [...found.values()];
 }
 
+/**
+ * Paths a module appears to read next to itself: the string arguments that follow a directory reference in a call, as in
+ * `path.join(__dirname, "..", "protos")`, or a string appended to one. Relative to the module's directory and normalized;
+ * advisory only, since neither scopes nor the called function are examined.
+ */
+export function locationJoins(code: string, file: string, analysis?: () => SourceFile): string[] {
+  if (!/__dirname|import/.test(code)) return [];
+  const source = analysis?.() ?? parseSource(code, file), found = new Set<string>();
+  const directory = (node: Node | null | undefined) => { if (!node) return false; const access = member(node); return is(node, "Identifier") ? node.name === "__dirname" : access !== undefined && isImportMeta(access.base) && (access.name === "dir" || access.name === "dirname"); };
+  const add = (parts: string[]) => { const path = parts.join("/").split("/").reduce<string[]>((out, part) => { if (part === "..") { if (out.length && out.at(-1) !== "..") out.pop(); else out.push(".."); } else if (part && part !== ".") out.push(part); return out; }, []).join("/"); if (path && path.length <= 1024 && !/[\x00-\x1f\\]/.test(path)) found.add(path); };
+  (function visit(node: Node) {
+    if (is(node, "CallExpression") || is(node, "OptionalCallExpression")) {
+      const start = node.arguments.findIndex((argument) => directory(argument));
+      if (start >= 0) { const parts: string[] = []; for (const argument of node.arguments.slice(start + 1)) { const value = stringValue(argument); if (value === undefined) break; parts.push(value); } if (parts.length) add(parts); }
+    }
+    if (is(node, "BinaryExpression") && node.operator === "+" && directory(node.left)) { const value = stringValue(node.right); if (value !== undefined) add([value]); }
+    forEachChild(node, visit);
+  })(source);
+  return [...found].sort();
+}
+
 const moduleBuiltin = (node: Node | null | undefined) => ["module", "node:module"].includes(stringValue(node) ?? "");
 
 /** A literal resolve call with its source range, which `build.packageFiles` replaces with the relocated path. */

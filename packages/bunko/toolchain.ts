@@ -4,7 +4,7 @@ import { supportedBunVersion, supportedBunRange } from "./bun-version.ts";
 import { runtimeELF, releaseRevision, type downloadRuntime } from "./runtime-download.ts";
 import { runtimeNotices } from "./runtime-notices.ts";
 import { runtimeCpuLabel } from "./libc.ts";
-import { locationHint, locationPackage, validateLocations, type LocationDiagnostics } from "./location-diagnostics.ts";
+import { locationHint, locationJoins, locationPackage, locationPackageDirectory, validateLocations, type LocationDiagnostics } from "./location-diagnostics.ts";
 import { aotWarningReader, type AotDiagnostics } from "./aot-diagnostics.ts";
 import { workerCode } from "./worker-code.ts";
 import { packageLicense } from "./inventory.ts";
@@ -108,11 +108,46 @@ export function resolvedPackages(locations: LocationDiagnostics): string[] {
   return [...new Set((locations.resolves?.warnings ?? []).map((warning) => warning.specifier.split("/").slice(0, warning.specifier.startsWith("@") ? 2 : 1).join("/")))].sort();
 }
 
+/**
+ * A `build.packageFiles` value that covers every package named by an embedded path or a package-resolve diagnostic,
+ * with the paths found next to their location references. The list is a starting point: an empty one only rewrites references.
+ */
+export async function packageFilesSuggestion(embedded: ReadonlyMap<string, string>, locations: LocationDiagnostics, inputs: Iterable<string>, contextRoot: string, current: Record<string, string[]>): Promise<string | undefined> {
+  const found = new Map<string, Set<string>>();
+  for (const name of embedded.keys()) found.set(name, new Set());
+  for (const warning of locations.resolves?.warnings ?? []) {
+    const parts = warning.specifier.split("/"), width = warning.specifier.startsWith("@") ? 2 : 1, name = parts.slice(0, width).join("/"), path = parts.slice(width).join("/");
+    const paths = found.get(name) ?? found.set(name, new Set()).get(name)!;
+    if (path && !path.split("/").some((part) => part === "" || part === "." || part === "..")) paths.add(path);
+  }
+  for (const name of Object.keys(current)) found.delete(name);
+  if (!found.size) return undefined;
+  const sources = [...inputs].sort();
+  for (const [name, directory] of embedded) {
+    const paths = found.get(name), root = join(contextRoot, directory);
+    if (!paths) continue;
+    for (const input of sources) {
+      if (paths.size >= 8) break;
+      if (!inside(root, input) || !/\.[cm]?[jt]sx?$/.test(input)) continue;
+      const code = await readFile(input, "utf8").catch(() => "");
+      let joins: string[] = [];
+      try { joins = locationJoins(code, input); } catch { /* The worker already validated this input; a suggestion is optional. */ }
+      for (const join_ of joins) {
+        const path = relative(root, resolve(dirname(input), join_)).split(sep).join("/");
+        if (!path || path === ".." || path.startsWith("../") || isAbsolute(path) || path.split("/").includes("node_modules")) continue;
+        if (await lstat(join(root, path)).then((info) => info.isFile() || info.isDirectory(), () => false)) paths.add(path);
+      }
+    }
+  }
+  const value = Object.fromEntries([...found].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([name, paths]) => [name, [...paths].sort().slice(0, 8)]));
+  return `To relocate ${found.size === 1 ? "this package" : "these packages"}, start from "build": {"packageFiles": ${JSON.stringify({ ...current, ...value })}}: the paths are those found next to the references, and an empty list only rewrites the references, so add any other file the package reads`;
+}
+
 /** Directory, under the image workdir, that holds the files `build.packageFiles` relocates. */
 export const PACKAGE_FILES_DIRECTORY = ".bunko-packages";
 const packageFileLimit = 100_000;
 
-/** Copy each listed path from the installed directory the worker recorded into the application output, as regular files and directories only. */
+/** Copy each listed path from every installed version the worker recorded into `<name>@<version>` in the application output, as regular files and directories only. */
 export async function shipPackageFiles(packageFiles: Record<string, string[]>, recorded: unknown, contextRoot: string, outdir: string): Promise<number> {
   const directories = object(recorded, "Relocated package directories");
   const destination = join(outdir, PACKAGE_FILES_DIRECTORY);
@@ -137,17 +172,21 @@ export async function shipPackageFiles(packageFiles: Record<string, string[]>, r
     } else throw new Error(`build.packageFiles path ${JSON.stringify(path)} in ${JSON.stringify(name)} contains an entry that is not a regular file or directory`);
   };
   for (const [name, paths] of Object.entries(packageFiles).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
-    const directory = directories[name];
-    if (directory === undefined) throw new Error(`build.packageFiles lists ${JSON.stringify(name)}, which the bundle does not load`);
-    if (typeof directory !== "string" || isAbsolute(directory) || directory.split("/").includes("..") || !directory.split("/").includes("node_modules")) throw new Error("Invalid relocated package directory");
-    packageDirectory = join(contextRoot, directory);
-    for (const path of paths) {
-      const from = join(contextRoot, directory, path);
-      if (!await lstat(from).then(() => true, () => false)) throw new Error(`build.packageFiles path ${JSON.stringify(path)} does not exist in ${JSON.stringify(name)}`);
-      // lstat follows links in parent components, so each one is checked before the path is read.
-      const parts = path.split("/");
-      for (let depth = 1; depth < parts.length; depth++) if ((await lstat(join(contextRoot, directory, ...parts.slice(0, depth)))).isSymbolicLink()) throw new Error(`build.packageFiles path ${JSON.stringify(path)} in ${JSON.stringify(name)} contains a symbolic link`);
-      await copy(from, join(destination, name, path), name, path);
+    const installed = Object.entries(directories[name] === undefined ? {} : object(directories[name], "Relocated package versions")).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+    if (!installed.length) throw new Error(`build.packageFiles lists ${JSON.stringify(name)}, which the bundle does not load`);
+    for (const [version, directory] of installed) {
+      if (!/^[0-9A-Za-z][0-9A-Za-z.+-]{0,127}$/.test(version) || typeof directory !== "string" || isAbsolute(directory) || directory.split("/").includes("..") || !directory.split("/").includes("node_modules")) throw new Error("Invalid relocated package directory");
+      packageDirectory = join(contextRoot, directory);
+      // Each loaded version reads its own copy, so a listed path must exist in every one of them.
+      const label = installed.length > 1 ? `${name}@${version}` : name;
+      for (const path of paths) {
+        const from = join(contextRoot, directory, path);
+        if (!await lstat(from).then(() => true, () => false)) throw new Error(`build.packageFiles path ${JSON.stringify(path)} does not exist in ${JSON.stringify(label)}`);
+        // lstat follows links in parent components, so each one is checked before the path is read.
+        const parts = path.split("/");
+        for (let depth = 1; depth < parts.length; depth++) if ((await lstat(join(contextRoot, directory, ...parts.slice(0, depth)))).isSymbolicLink()) throw new Error(`build.packageFiles path ${JSON.stringify(path)} in ${JSON.stringify(label)} contains a symbolic link`);
+        await copy(from, join(destination, `${name}@${version}`, path), label, path);
+      }
     }
   }
   return count;
@@ -251,6 +290,8 @@ export async function bundle(project: Project, toolchain: Toolchain, root: strin
   // Module-location inlining can bake the random build snapshot into runnable code.
   // A stable host path would still be invalid inside the image; require relocation instead.
   const prefixes = [contextRoot, JSON.stringify(contextRoot).slice(1, -1)];
+  const embedded = new Map<string, string>(), embeddedOutputs: string[] = [];
+  let embeddedApplication: string | undefined;
   for (const path of Object.keys(outputs).filter((path) => /\.[cm]?js$/.test(path))) {
     const code = await readFile(resolve(outdir, path), "utf8");
     // Bun escapes non-ASCII paths (including TMPDIR) in emitted string literals.
@@ -258,10 +299,23 @@ export async function bundle(project: Project, toolchain: Toolchain, root: strin
       const value = Number.parseInt(point ?? unit ?? byte, 16);
       return value <= 0x10ffff ? String.fromCodePoint(value) : escape;
     });
-    if (prefixes.some((prefix) => code.includes(prefix) || decoded.includes(prefix))) {
-      const hint = locationHint(locations.packages, project.mode === "compile", resolvedPackages(locations));
-      throw new Error(`Bundle contains a build snapshot path in ${relative(outdir, resolve(outdir, path))}. ${hint ?? "Use source mode or an explicit runtime asset root"}. Module-location warnings cannot waive embedded build paths.`);
+    if (!prefixes.some((prefix) => code.includes(prefix) || decoded.includes(prefix))) continue;
+    embeddedOutputs.push(relative(outdir, resolve(outdir, path)));
+    // Every embedded path names what put it there: the installed directory of a package, or an application file.
+    for (const text of [code, decoded]) for (const prefix of prefixes) for (let at = text.indexOf(prefix); at >= 0; at = text.indexOf(prefix, at + prefix.length)) {
+      const local = /^[^"'`\\\s]*/.exec(text.slice(at + prefix.length, at + prefix.length + 4096))![0].replace(/^\/+/, "");
+      const owner = locationPackageDirectory(`${local}/_`);
+      if (owner) { const previous = embedded.get(owner.name); if (previous === undefined || owner.directory < previous) embedded.set(owner.name, owner.directory); }
+      else embeddedApplication ??= local || ".";
     }
+  }
+  if (embeddedOutputs.length) {
+    // Only packages whose path was embedded need a change, whichever other packages mention their location.
+    const known = new Map((locations.packages ?? []).map((item) => [item.name, item]));
+    const packages = embedded.size ? [...embedded.keys()].sort().map((name) => known.get(name) ?? { name, declared: dependencies.includes(name), via: [] }) : locations.packages;
+    const hint = locationHint(packages, project.mode === "compile", resolvedPackages(locations));
+    const suggestion = project.runtimeKind === "node" ? undefined : await packageFilesSuggestion(embedded, locations, inputs, contextRoot, project.build.packageFiles ?? {});
+    throw new Error(`Bundle contains a build snapshot path in ${embeddedOutputs.join(", ")}. ${hint ?? "Use source mode or an explicit runtime asset root"}${embeddedApplication !== undefined && !embedded.size ? ` (embedded: ${embeddedApplication})` : ""}.${suggestion ? ` ${suggestion}.` : ""} Module-location warnings cannot waive embedded build paths.`);
   }
   const inventory: InventoryEntry[] = [];
   const packageDirectories = new Set<string>();
@@ -283,7 +337,7 @@ export async function bundle(project: Project, toolchain: Toolchain, root: strin
     }
   }
   // A relocated package located only through require.resolve has no bundled input, but its files ship in the image.
-  if (project.build.packageFiles) for (const directory of Object.values(object(JSON.parse(await readFile(join(root, OUTPUT_DIRECTORY, "package-files.json"), "utf8")), "Relocated package directories"))) {
+  if (project.build.packageFiles) for (const directory of Object.values(object(JSON.parse(await readFile(join(root, OUTPUT_DIRECTORY, "package-files.json"), "utf8")), "Relocated package directories")).flatMap((installed) => Object.values(object(installed, "Relocated package versions")))) {
     const full = resolve(contextRoot, String(directory));
     if (packageDirectories.has(full)) continue;
     const pkg = object(await Bun.file(join(full, "package.json")).json(), "Relocated package");
