@@ -203,5 +203,5 @@ test("a file that is not JavaScript and is named in require.resolve fails with t
   // Following the advice replaces the call, so Bun no longer loads the file.
   const relocated = await guardedBuild({ root: source, contextRoot: source, entrypoint: "src/server.ts", outdir: join(source, "out"), external: [], minify: false, sourcemap: "none", define: {}, packageFiles: ["fonts"], packageFilesRoot: "/app/.bunko-packages" });
   expect(relocated.logs.map((entry) => entry.message)).toEqual([]);
-  expect(await readFile(join(source, "out/src/server.js"), "utf8")).toContain('"/app/.bunko-packages/fonts/regular.woff"');
+  expect(await readFile(join(source, "out/src/server.js"), "utf8")).toContain('"/app/.bunko-packages/fonts@1.0.0/regular.woff"');
 });
