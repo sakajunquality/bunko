@@ -39,7 +39,7 @@ Targets are Linux amd64 and arm64. The default is glibc; `--runtime-libc musl` s
 
 ### x64 runtime build
 
-On amd64, bunko embeds Bun's `baseline` release build by default. It runs on any x86-64 CPU but does not use AVX2. `runtime.cpu: "modern"` (or `--runtime-cpu modern`) embeds Bun's default x64 release instead, which requires AVX2:
+On amd64, bunko embeds Bun's `baseline` release build by default. It runs on any x86-64 CPU but does not use AVX2. From bunko 0.13.0, `runtime.cpu: "modern"` (or `--runtime-cpu modern`) embeds Bun's default x64 release instead, which requires AVX2:
 
 ```json
 { "bunko": { "mode": "compile", "runtime": { "cpu": "modern" } } }
@@ -59,7 +59,7 @@ Each platform receives its own executable. Test each image on the intended archi
 
 ## Stubbing modules that compile mode cannot carry
 
-An existing server often imports a native addon or a development-only package on a path that production never takes, and that import alone stops a compile-mode build. `build.alias` replaces such a module with a file of your own while bundling, so no separate pre-bundling step is needed:
+An existing server often imports a native addon or a development-only package on a path that production never takes, and that import alone stops a compile-mode build. `build.alias`, added in bunko 0.13.0, replaces such a module with a file of your own while bundling, so no separate pre-bundling step is needed:
 
 ```json
 {

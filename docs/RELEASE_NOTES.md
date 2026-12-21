@@ -1,4 +1,4 @@
-# Unreleased
+# v0.13.0
 
 `build.alias` maps an exact module specifier to a project file that the bundler loads in its place, in bundle and compile mode. It lets an application stub a native addon or a development-only package that production never reaches, without a separate pre-bundling step. The mapping is recorded in the report's `buildParameters.alias` and is part of the application cache key. The compile-mode native addon error now mentions it. Native packages often load their platform binary through a computed `require()`, which Bun's bundler rejects before that check runs; when the failing file belongs to a package that ships a `.node` file or lists a platform-suffixed optional dependency, the `Bun build failed` error now names the package and gives the same advice (`build.alias`, or `bunko.external` in bundle mode).
 
@@ -7,6 +7,10 @@
 Bun 1.3 support is removed. The supported range is now `>=1.4.2 <1.6`: the CLI on Bun 1.3, a Bun 1.3 toolchain selected with `--bun-path`, and `packageManager: "bun@1.3.x"` declarations all fail before registry access, and the error names v0.12.13 as the last release that accepts Bun 1.3.13 and later 1.3 patches. The deprecation warning introduced in v0.12.12 is gone with it. The pinned Bun 1.3.13 runtime archive is dropped, so compile mode and runtime injection support Bun 1.4.2, 1.4.4, 1.4.5 and 1.5.0. CI and release preparation use Bun 1.4.5 where they used 1.3.13.
 
 `BUNKO_PACKAGE_RESOLVE` now also covers Bun's `import.meta.require`, directly or through a variable initialized from it. Output already bundled by `Bun.build` for the bun target calls `__require.resolve("<package>")` through such a variable; those calls were not reported, and a compiled executable failed at startup instead. In compile mode, the embedded build snapshot path error no longer advises `bunko.external`, which compile mode rejects; it names the packages and points at `assets` / `assetMappings` or bundle and source mode.
+
+The CLI no longer starts with the working directory's `bunfig.toml` and `.env` files applied. Bun loads them before the entry module runs, so a project being built could run a `preload` inside the CLI process or set variables reserved for the operator. Every launcher now passes `--no-env-file --config=/dev/null`: the setup, build and rebase Actions, the CLI container, and the npm package, whose executable is now the `bunko.sh` shell launcher that starts the unchanged `bunko.js`. Starting the release asset directly, `bun ./bunko.js …`, from a directory that holds `bunfig.toml` or a `.env` file Bun would load now exits 1 and prints the isolated command line, `bun --no-env-file --config=/dev/null bunko.js …`. `bunx` and `npm exec` still read the project's `.npmrc` and `bunfig.toml` to resolve the package before bunko starts; see `SECURITY.md`.
+
+This release changes the supported Bun range, so it is a minor version. It changes no persisted format; the packing identities (`tar-gzip-v4` on Bun 1.4, `tar-gzip-v5` on Bun 1.5) are unchanged, and application cache entries from earlier releases are not reused because the builder identity is part of the key. The CLI is now prepared with Bun 1.4.5.
 
 # v0.12.13
 
