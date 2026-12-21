@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadProject } from "../packages/bunko/config.ts";
-import { bundle, experimentalCompileFlags, selectToolchain } from "../packages/bunko/toolchain.ts";
+import { bundle, compileFailure, experimentalCompileFlags, selectToolchain } from "../packages/bunko/toolchain.ts";
 import { aotFailures, aotSummary, aotWarningReader, parseAotWarnings, validateAotDiagnostics } from "../packages/bunko/aot-diagnostics.ts";
 
 const directories: string[] = [];
@@ -100,4 +100,12 @@ test("build.aotWarnings is a policy outside the bundler settings and requires bu
   expect((await load({ build: { aot: true, aotWarnings: "error" } })).build).toEqual((await load({ build: { aot: true } })).build);
   for (const aotWarnings of ["fatal", [], ["100064"], [1], true]) await expect(load({ build: { aot: true, aotWarnings } })).rejects.toThrow("build.aotWarnings must be warn, error or a list of compiler codes such as TS100064");
   await expect(load({ build: { aotWarnings: "error" } })).rejects.toThrow("build.aotWarnings requires build.aot");
+});
+
+test("a failed compile quotes the AOT compiler's first error and mentions libc only for libc failures", () => {
+  expect(compileFailure(1, false, "error: anything")).toBe("Bun compile failed (exit 1)");
+  expect(compileFailure(1, true, "   [28ms]  bundle  1 module\n\x1b[31merror\x1b[0m: TS2688: Cannot find type definition file for 'bun-types'.\n    at /tmp/x/tsconfig.json:1:1\nerror: second\n")).toBe("Bun compile failed (exit 1): error: TS2688: Cannot find type definition file for 'bun-types'.; build.aot is experimental");
+  expect(compileFailure(2, true, "error: the musl runtime cannot be used from a glibc host\n")).toBe("Bun compile failed (exit 2): error: the musl runtime cannot be used from a glibc host; build.aot is experimental and requires the host libc to match runtime.libc");
+  expect(compileFailure(1, true, "")).toBe("Bun compile failed (exit 1); build.aot is experimental, see the compiler output above");
+  expect(compileFailure(1, true)).toBe("Bun compile failed (exit 1); build.aot is experimental, see the compiler output above");
 });

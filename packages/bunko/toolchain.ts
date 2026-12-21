@@ -90,6 +90,18 @@ export function experimentalCompileFlags(build: { trim?: true; aot?: true }, ver
   return [...(build.trim ? ["--trim"] : []), ...(build.aot ? ["--aot"] : [])];
 }
 
+/**
+ * The error for a failed `bun build --compile`. With `build.aot` the compiler's own first error is the cause,
+ * so it is quoted; the libc requirement is mentioned only when the output is about libc, not for every failure.
+ */
+export function compileFailure(code: number, aot: boolean, output = ""): string {
+  if (!aot) return `Bun compile failed (exit ${code})`;
+  const lines = output.split("\n").map((line) => line.replace(/\x1b\[[0-9;]*m/g, "").trim());
+  const first = lines.find((line) => /^error\b/i.test(line))?.replace(/[\x00-\x1f]/g, " ").slice(0, 512);
+  const libc = lines.some((line) => /\b(?:g?libc|musl)\b/i.test(line));
+  return `Bun compile failed (exit ${code})${first ? `: ${first}` : ""}; build.aot is experimental${libc ? " and requires the host libc to match runtime.libc" : first ? "" : ", see the compiler output above"}`;
+}
+
 /** Packages that bundled code locates through `require.resolve`, from the package-resolve diagnostics. */
 export function resolvedPackages(locations: LocationDiagnostics): string[] {
   // Only the package name matters here; a diagnostic's subpath may be anything the scanner accepted.
@@ -342,10 +354,14 @@ export async function bundle(project: Project, toolchain: Toolchain, root: strin
     await copyFile(compileRuntime.executable.source, runtimePath);
     const experimental = experimentalCompileFlags(project.build, toolchain.version, project.platform.architecture);
     const executable = "bunko-app";
+    // The ahead-of-time compiler type-checks with the nearest tsconfig.json, which is the project's: its "types" name
+    // development packages that the production build tree does not install. The bundled JavaScript needs none of it.
+    const detached = join(root, OUTPUT_DIRECTORY, "compile-tsconfig.json");
+    if (project.build.aot) await writeFile(detached, "{}\n");
     const target = project.platform.architecture === "amd64" ? `bun-linux-x64${project.runtimeLibc === "musl" ? "-musl" : ""}-${project.runtimeCpu}` : project.runtimeLibc === "musl" ? "bun-linux-arm64-musl" : "bun-linux-arm64";
     let compiledSuccessfully = false, aotWarnings: AotDiagnostics | undefined;
     try {
-      const compiled = spawn([toolchain.path, "build", `./${candidates[0]![0]}`, "--compile", ...(project.runtimeArgs.length ? [`--compile-exec-argv=${project.runtimeArgs.join(" ")}`] : []), `--target=${target}`, `--compile-executable-path=${runtimePath}`, ...(project.build.minify ? ["--minify"] : []), ...experimental, `--outfile=${executable}`, `--config=${join(root, OUTPUT_DIRECTORY, "bunfig.toml")}`, "--env=disable", "--no-env-file"],
+      const compiled = spawn([toolchain.path, "build", `./${candidates[0]![0]}`, "--compile", ...(project.runtimeArgs.length ? [`--compile-exec-argv=${project.runtimeArgs.join(" ")}`] : []), `--target=${target}`, `--compile-executable-path=${runtimePath}`, ...(project.build.minify ? ["--minify"] : []), ...experimental, ...(project.build.aot ? [`--tsconfig-override=${detached}`] : []), `--outfile=${executable}`, `--config=${join(root, OUTPUT_DIRECTORY, "bunfig.toml")}`, "--env=disable", "--no-env-file"],
         { cwd: outdir, env: { HOME: home, XDG_CONFIG_HOME: join(home, "config"), PATH: process.env.PATH ?? "", TZ: "UTC", LANG: "C", LC_ALL: "C" }, stdout: "pipe", stderr: "pipe" });
       // The AOT compiler prints a source excerpt per warning, which for a minified bundle can be the whole program on one line.
       // Its output is therefore read incrementally into one bounded record per warning; a failed compile shows its bounded tail.
@@ -358,7 +374,7 @@ export async function bundle(project: Project, toolchain: Toolchain, root: strin
       const [, , code] = await Promise.all([drain(compiled.stdout), reader ? read(compiled.stderr) : drain(compiled.stderr), compiled.exited]);
       if (reader && code) log(reader.tail());
       if (reader && !code) aotWarnings = reader.finish();
-      if (code) throw new Error(`Bun compile failed (exit ${code})${project.build.aot ? "; build.aot is experimental and also requires the host libc to match runtime.libc" : ""}`);
+      if (code) throw new Error(compileFailure(code, project.build.aot === true, reader?.tail()));
       compiledSuccessfully = true;
     } finally {
       if (compiledSuccessfully) await rm(runtimePath, { force: true });
