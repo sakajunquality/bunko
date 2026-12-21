@@ -150,6 +150,8 @@ test("a resolve whose result is loaded is marked, so relocation leaves it a runt
   expect(resolveReferences(code, "x.js", () => false).map(({ specifier, loaded }) => [specifier, loaded])).toEqual([["a", true], ["b", true], ["c", true], ["d", true], ["e", false]]);
   // Parentheses and TypeScript wrappers are transparent.
   expect(resolveReferences('require((require.resolve("p"))); require(require.resolve("q") as string); require(require.resolve("r")!);\n', "x.ts", () => false).map(({ specifier, loaded }) => [specifier, loaded])).toEqual([["p", true], ["q", true], ["r", true]]);
+  // A wrapped callee and an alias of require load as well.
+  expect(resolveReferences('(require)(require.resolve("s")); const load = require; load(require.resolve("t"));\n', "x.js", () => false).map(({ specifier, loaded }) => [specifier, loaded])).toEqual([["s", true], ["t", true]]);
   // A resolver alias loads too, whatever its name.
   expect(resolveReferences('const load = import.meta.require; load(require.resolve("f")); const other = (x) => x; other(require.resolve("g"));\n', "x.js", () => false).map(({ specifier, loaded }) => [specifier, loaded])).toEqual([["f", true], ["g", false]]);
 });
@@ -166,6 +168,11 @@ test("aliases written through patterns or loops are not treated as starting at t
     expect(resolveReferences(code, "x.js", () => false).map((call) => call.local)).toEqual([false]);
   }
   expect(resolveReferences(`let req = import.meta.require;\nreq.resolve("probe");\n`, "x.js", () => false).map((call) => call.local)).toEqual([true]);
+});
+
+test("location references see through wrapped import.meta and skip private names", () => {
+  const code = 'read((import.meta).url, (import.meta as ImportMeta).dirname, import /* c */ .meta.dir);\nclass X { #__dirname = 1; get() { return this.#__dirname; } }\n';
+  expect(locationReferences(code, "x.ts", undefined, true).map(({ expression }) => expression)).toEqual(["import.meta.url", "import.meta.dirname", "import.meta.dir"]);
 });
 
 test("location references report writes, and relocating a package that writes one fails", async () => {

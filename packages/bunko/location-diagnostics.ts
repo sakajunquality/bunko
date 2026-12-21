@@ -44,7 +44,8 @@ export interface LocationReference { start: number; end: number; line: number; c
 /** `classHeritage` also visits `extends` expressions; relocation needs every reference, while the advisory warnings keep their established scope. */
 export function locationReferences(code: string, file: string, analysis?: () => SourceFile, classHeritage = false): LocationReference[] {
   // Escaped identifiers also need parsing, even when their spelling hides a location API.
-  if (!/import\s*\.|__dirname|__filename|\\/.test(code)) return [];
+  // Comments may separate `import` from `.meta`, so any `import` needs parsing.
+  if (!/import|__dirname|__filename|\\/.test(code)) return [];
   const source = analysis?.() ?? parseSource(code, file);
   const { scopes, bindings } = lexicalScopes(source, classHeritage);
   const found: LocationReference[] = [];
@@ -53,8 +54,10 @@ export function locationReferences(code: string, file: string, analysis?: () => 
     if (!scope) return;
     let expression: string | undefined;
     const access = member(node);
-    if (access && isImportMeta(access.base) && access.name && expressions.has(access.name)) expression = `import.meta.${access.name}`;
-    if ((is(node, "Identifier") || isReferencedJSXName(node)) && globals.has(node.name) && !bindings.has(node)) {
+    const base = access ? unwrap(access.base) : undefined;
+    if (access && base && isImportMeta(base) && access.name && expressions.has(access.name)) expression = `import.meta.${access.name}`;
+    // A private class member such as #__dirname is a name, not a reference.
+    if ((is(node, "Identifier") || isReferencedJSXName(node)) && globals.has(node.name) && !bindings.has(node) && !is(parent, "PrivateName")) {
       let shadowed = false;
       for (let s: Scope | undefined = scope; s; s = s.parent) if (s.names.has(node.name)) { shadowed = true; break; }
       if (!isNonReferenceIdentifier(node) && !shadowed) expression = node.name;
@@ -97,7 +100,7 @@ export function resolveReferences(code: string, file: string, kept: (specifier: 
   // createRequire initialized. A local binding named `require` is the runtime resolver only as one of those.
   type Bindings = Map<Scope, Set<string>>;
   const factories: Bindings = new Map(), modules: Bindings = new Map(), created: Bindings = new Map(), metaAliases: Bindings = new Map(), reassigned: Bindings = new Map();
-  const declarations = new Map<Scope, Map<string, number>>();
+  const declarations = new Map<Scope, Map<string, number>>(), requireAliases: Bindings = new Map();
   const mark = (set: Bindings, node: Node, name: string) => { const scope = binding(node, name); if (scope) (set.get(scope) ?? set.set(scope, new Set()).get(scope)!).add(name); };
   const marked = (set: Bindings, node: Node, name: string) => { const scope = binding(node, name); return scope !== undefined && set.get(scope)?.has(name) === true; };
   /** `require("node:module")` through the module's own, unshadowed require. */
@@ -122,6 +125,8 @@ export function resolveReferences(code: string, file: string, kept: (specifier: 
   const metaRequire = (node: Node | null | undefined) => { const access = node ? member(node) : undefined; return access?.name === "require" && is(access.base, "MetaProperty") && access.base.meta.name === "import" && access.base.property.name === "meta"; };
   (function collect(node: Node) {
     if (is(node, "VariableDeclarator") && is(node.id, "Identifier") && metaRequire(node.init)) { mark(created, node, node.id.name); mark(metaAliases, node, node.id.name); }
+    // `const load = require` loads modules like require itself.
+    if (is(node, "VariableDeclarator") && is(node.id, "Identifier") && is(unwrap(node.init), "Identifier") && /^_*require$/.test((unwrap(node.init) as { name: string }).name)) mark(requireAliases, node, node.id.name);
     // An alias that is assigned again may hold any resolver, so it no longer counts as starting at this module.
     if (is(node, "AssignmentExpression")) for (const name of targets(node.left)) mark(reassigned, node, name);
     if (is(node, "UpdateExpression") && is(node.argument, "Identifier")) mark(reassigned, node, node.argument.name);
@@ -142,10 +147,12 @@ export function resolveReferences(code: string, file: string, kept: (specifier: 
   })(source);
   const found: ResolveReference[] = [];
   /** The call's result is what a `require(...)`, `import.meta.require(...)` or `import(...)` loads. */
+  /** A callee that loads code: `import()`, a require function, `<object>.require`, a resolver, or an alias of any of them. */
+  const loader = (callee: Node | null | undefined, at: Node) => is(callee, "Import") || (is(callee, "Identifier") ? /^_*require$/.test(callee.name) || marked(created, at, callee.name) || marked(requireAliases, at, callee.name) : (callee ? member(callee)?.name === "require" : false));
   const loads = (node: Node, ancestors: Node[]) => {
     const { parent } = effectiveParent(node, ancestors);
     return is(parent, "ImportExpression") ? unwrap(parent.source) === node
-      : (is(parent, "CallExpression") || is(parent, "OptionalCallExpression")) && unwrap(parent.arguments[0]) === node && (is(parent.callee, "Import") || (is(parent.callee, "Identifier") ? /^_*require$/.test(parent.callee.name) || marked(created, parent, parent.callee.name) : member(parent.callee)?.name === "require"));
+      : (is(parent, "CallExpression") || is(parent, "OptionalCallExpression")) && unwrap(parent.arguments[0]) === node && loader(unwrap(parent.callee), parent);
   };
   function visit(node: Node, ancestors: Node[]) {
     if (is(node, "CallExpression") || is(node, "OptionalCallExpression")) {
