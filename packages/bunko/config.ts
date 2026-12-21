@@ -158,7 +158,8 @@ export interface Project {
   assetMappings: AssetMapping[];
   /** `trim` and `aot` are present only when enabled, so the application cache key of every other build is unchanged. */
   /** `alias` maps exact module specifiers to project files that the bundler loads in their place. */
-  build: { alias?: Record<string, string>; allowUnresolved?: string[]; minify: boolean; sourcemap: "none" | "external"; define: Record<string, string>; trim?: true; aot?: true };
+  /** `packageFiles` lists, per bundled package, the files shipped under `<workdir>/.bunko-packages/<name>` that its relocated module-relative paths point at. */
+  build: { alias?: Record<string, string>; packageFiles?: Record<string, string[]>; allowUnresolved?: string[]; minify: boolean; sourcemap: "none" | "external"; define: Record<string, string>; trim?: true; aot?: true };
 }
 
 function knownKeys(value: Record<string, unknown>, allowed: string[], name: string) {
@@ -333,7 +334,7 @@ export async function loadProject(options: BuildOptions, workspace?: Workspace):
   if (mode === "source" && (depsStrategy !== "production" || options.sharedDeps || config.sharedDeps)) throw new Error("Source mode requires production dependencies without sharedDeps");
   const build = config.build === undefined ? {} : object(config.build, "build");
   if (mode === "source" && (Object.keys(build).length || Object.keys(options.define ?? {}).length)) throw new Error("Source mode does not accept bundler build settings or invocation defines");
-  knownKeys(build, ["minify", "sourcemap", "define", "bytecode", "target", "allowUnresolved", "alias", "moduleLocations", "packageResolves", "trim", "aot", "aotWarnings"], "build");
+  knownKeys(build, ["minify", "sourcemap", "define", "bytecode", "target", "allowUnresolved", "alias", "packageFiles", "moduleLocations", "packageResolves", "trim", "aot", "aotWarnings"], "build");
   const moduleLocations = options.moduleLocations ?? build.moduleLocations ?? "warn";
   if (moduleLocations !== "warn" && moduleLocations !== "error") throw new Error("build.moduleLocations must be warn or error");
   const packageResolves = build.packageResolves ?? "warn";
@@ -349,6 +350,13 @@ export async function loadProject(options: BuildOptions, workspace?: Workspace):
     if (external.includes(packageRoot(specifier))) throw new Error(`build.alias cannot replace ${JSON.stringify(specifier)}: its package is in bunko.external and stays in node_modules`);
     if (!path.startsWith("./") || /[\x00-\x1f\\]/.test(path) || path.split("/").some((part, index) => index > 0 && (part === "" || part === "." || part === "..")) || !/\.[cm]?[jt]sx?$/.test(path)) throw new Error(`build.alias value for ${JSON.stringify(specifier)} must be a JavaScript or TypeScript file inside the project, written as "./path/file.js"`);
   }
+  const packageFiles = build.packageFiles === undefined ? undefined : object(build.packageFiles, "build.packageFiles");
+  for (const [name, paths] of Object.entries(packageFiles ?? {})) {
+    // A package name, not a subpath: the whole installed directory is what its module-relative code locates.
+    if (name.length > 214 || !/^(?:@[a-zA-Z0-9_.-]+\/)?[a-zA-Z0-9_.-]+$/.test(name) || name.startsWith(".") || isBuiltin(name)) throw new Error(`build.packageFiles key ${JSON.stringify(name)} must be a package name such as "pkg" or "@scope/pkg"`);
+    if (external.includes(name)) throw new Error(`build.packageFiles cannot relocate ${JSON.stringify(name)}: it is in bunko.external and keeps its files in node_modules`);
+    if (!Array.isArray(paths) || paths.length === 0 || paths.length > 256 || !paths.every((path) => typeof path === "string" && path.length > 0 && path.length <= 1024 && !/[\x00-\x1f\\]/.test(path) && !path.startsWith("/") && path.split("/").every((part) => part !== "" && part !== "." && part !== ".."))) throw new Error(`build.packageFiles value for ${JSON.stringify(name)} must be a non-empty list of paths inside the package, such as ["build/protos", "package.json"]`);
+  }
   if (build.bytecode !== undefined && build.bytecode !== false) throw new Error("Bytecode is not supported");
   if (build.minify !== undefined && typeof build.minify !== "boolean") throw new Error("build.minify must be boolean");
   if (build.trim !== undefined && typeof build.trim !== "boolean") throw new Error("build.trim must be boolean");
@@ -363,6 +371,8 @@ export async function loadProject(options: BuildOptions, workspace?: Workspace):
   if (build.target !== undefined && build.target !== kind) throw new Error("build.target must match runtime.kind");
   if (kind === "node" && (mode === "compile" || options.runtimeInject || runtime.inject || runtime.bunPath !== undefined)) throw new Error("Node runtime does not support compile, runtime injection or runtime.bunPath");
   if (kind === "bun" && (runtime.node !== undefined || runtime.nodePath !== undefined)) throw new Error("runtime.node and runtime.nodePath require runtime.kind node");
+  // Relocated resolves are computed with Bun's resolver conditions; a Node runtime would pick other entries.
+  if (kind === "node" && packageFiles && Object.keys(packageFiles).length) throw new Error("build.packageFiles is not supported with runtime.kind node");
   const nodeVersion = kind === "node" ? nodeMajor(runtime.node, object(manifest.engines ?? {}, "engines").node, options.base ?? process.env.BUNKO_DEFAULT_BASE ?? optionalString(config.base, "base"), options.baseLayout) : undefined;
 
   const runtimeCAs = strings(runtime.caCertificates, "runtime.caCertificates").map((path) => relativePath(path, "runtime CA path"));
@@ -469,6 +479,6 @@ export async function loadProject(options: BuildOptions, workspace?: Workspace):
     args: strings(config.args, "args"),
     assetMappings: assetMappings(config.assetMappings),
     assets: [...new Set([...strings(config.assets, "assets").map((p) => relativePath(p, "assets pattern")), ...(dataPath ? ["bunkodata"] : [])])],
-    build: { ...(alias && Object.keys(alias).length ? { alias } : {}), allowUnresolved: build.allowUnresolved as string[] | undefined, minify: build.minify as boolean | undefined ?? true, sourcemap: build.sourcemap as "none" | "external" | undefined ?? "none", define: { ...stringMap(build.define, "build.define"), ...stringMap(options.define, "define") }, ...(build.trim ? { trim: true as const } : {}), ...(build.aot ? { aot: true as const } : {}) },
+    build: { ...(alias && Object.keys(alias).length ? { alias } : {}), ...(packageFiles && Object.keys(packageFiles).length ? { packageFiles: packageFiles as Record<string, string[]> } : {}), allowUnresolved: build.allowUnresolved as string[] | undefined, minify: build.minify as boolean | undefined ?? true, sourcemap: build.sourcemap as "none" | "external" | undefined ?? "none", define: { ...stringMap(build.define, "build.define"), ...stringMap(options.define, "define") }, ...(build.trim ? { trim: true as const } : {}), ...(build.aot ? { aot: true as const } : {}) },
   };
 }

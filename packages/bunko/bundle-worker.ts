@@ -1,9 +1,10 @@
 import { rejectBunRuntime } from "./node-syntax.ts";
 import { sourceAnalysis } from "./source-analysis.ts";
-import { moduleLocations, packageResolves, diagnosticLimit, locationPackage, locationPackages, type LocationDiagnostics, type ResolveWarning } from "./location-diagnostics.ts";
+import { moduleLocations, packageResolves, locationReferences, resolveReferences, diagnosticLimit, locationPackage, locationPackageDirectory, locationPackages, type LocationDiagnostics, type LocationWarning, type ResolveWarning } from "./location-diagnostics.ts";
 import { readFile, realpath } from "node:fs/promises";
-import { isBuiltin } from "node:module";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { createRequire, isBuiltin } from "node:module";
+import { dirname, isAbsolute, posix, relative, resolve, sep } from "node:path";
+import { pathToFileURL } from "node:url";
 import { rejectApplicationImports, rejectMacroSyntax } from "./syntax.ts";
 import { validateInputTsconfig } from "./tsconfig.ts";
 
@@ -18,6 +19,10 @@ export interface WorkerOptions {
   allowUnresolved?: string[];
   /** Exact module specifiers replaced by project files, relative to `root`. */
   alias?: Record<string, string>;
+  /** Packages whose module-relative paths and resolves are rewritten to `<packageFilesRoot>/<name>`, where the image ships their listed files. */
+  packageFiles?: string[];
+  /** Absolute image path of the relocated package directories. */
+  packageFilesRoot?: string;
   /** Declared production dependency names of the target, used to resolve flagged dependency packages. */
   dependencies?: string[];
   /** The image ships the complete production tree (production strategy with a runtime external), so every declared dependency stays resolvable. */
@@ -45,12 +50,28 @@ export async function guardedBuild(options: WorkerOptions) {
   // Builtins, runtime externals and declared dependencies of a shipped production tree keep a resolvable location in the image.
   const externals = new Set([...options.external, ...(options.dependenciesShipped ? options.dependencies ?? [] : [])]);
   const kept = (specifier: string) => isBuiltin(specifier) || externals.has(specifier.split("/").slice(0, specifier.startsWith("@") ? 2 : 1).join("/"));
+  // Relocation only leaves builtins and runtime externals alone: a shipped production tree does not stop a listed package from moving.
+  const runtimeExternal = new Set(options.external);
+  const unrelocatable = (specifier: string) => isBuiltin(specifier) || runtimeExternal.has(specifier.split("/").slice(0, specifier.startsWith("@") ? 2 : 1).join("/"));
   // Aliased files are ordinary build inputs: they must exist in the snapshot and pass the same load-time validation.
   const aliases = new Map<string, string>();
   for (const [specifier, path] of Object.entries(options.alias ?? {})) {
     const target = await realpath(resolve(options.root, path)).catch(() => { throw new Error(`build.alias target ${path} for ${JSON.stringify(specifier)} is not a file in the build input`); });
     contained(target); aliases.set(specifier, target);
   }
+  // Relocated packages: one installed directory each, since all of them map to one image path.
+  const relocated = new Set(options.packageFiles ?? []), relocatedRoot = options.packageFilesRoot;
+  if (relocated.size && (!relocatedRoot || !posix.isAbsolute(relocatedRoot))) throw new Error("build.packageFiles requires an absolute relocation root");
+  const relocatedDirectories = new Map<string, string>();
+  /** The image path of a context-relative file inside a relocated package, recording that package's directory. */
+  const relocate = (local: string): string | undefined => {
+    const owner = locationPackageDirectory(local);
+    if (!owner || !relocated.has(owner.name)) return undefined;
+    const previous = relocatedDirectories.get(owner.name);
+    if (previous !== undefined && previous !== owner.directory) throw new Error(`build.packageFiles: ${JSON.stringify(owner.name)} is bundled from more than one installed directory (${[previous, owner.directory].sort().join(", ")}); a relocated package must resolve to a single installation`);
+    relocatedDirectories.set(owner.name, owner.directory);
+    return posix.join(relocatedRoot!, owner.name, posix.relative(owner.directory, local));
+  };
   const warned = new Set<string>(), flagged = new Set<string>();
   const validation = { parsed: 0, reused: 0, bytes: 0 };
   const result = await Bun.build({
@@ -70,21 +91,52 @@ export async function guardedBuild(options: WorkerOptions) {
         // supported explicit file imports before returning the importer's bytes.
         const loader = dataLoaders.get(path) ?? args.loader;
         if (!loader) throw new Error("Unsupported build input loader");
-        const contents = await readFile(path);
+        let contents: Buffer | string = await readFile(path);
+        const file = local.split(sep).join("/"), image = relocated.size ? relocate(file) : undefined;
         if (["js", "jsx", "ts", "tsx"].includes(loader)) {
           const code = contents.toString("utf8");
           const analysis = sourceAnalysis(code, path);
           if (options.target === "node") rejectBunRuntime(code, local, analysis);
+          // Relocation replaces whole expressions with string literals, after validation has read the original source.
+          const edits: { start: number; end: number; text: string }[] = [], unrelocated: LocationWarning[] = [];
+          if (image) for (const reference of locationReferences(code, file, analysis, true)) {
+            // A literal cannot take an assignment, and later reads would lose the assigned value.
+            if (reference.written) throw new Error(`build.packageFiles cannot relocate ${file}:${reference.line}:${reference.column}: the package writes ${reference.expression}`);
+            // Bun resolves a load it can fold while bundling, before the relocated files exist, so the original stays and is reported.
+            if (reference.loaded) { if (!unrelocated.some((item) => item.expression === reference.expression)) unrelocated.push({ code: "BUNKO_MODULE_LOCATION", file, line: reference.line, column: reference.column, expression: reference.expression }); continue; }
+            const value = reference.expression.endsWith("url") ? pathToFileURL(image).href : /dir(?:name)?$/.test(reference.expression) ? posix.dirname(image) : image;
+            edits.push({ start: reference.start, end: reference.end, text: `${reference.shorthand ? `${reference.expression}: ` : ""}${JSON.stringify(value)}` });
+          }
+          const relocatedCalls = new Set<number>();
+          // Only a single-argument call through a resolver that starts at this module resolves like the lookup below.
+          if (relocated.size) for (const call of resolveReferences(code, file, unrelocatable, analysis)) {
+            // A loaded result must stay a runtime lookup: a literal would become a build-time import of an image path.
+            if (!call.local || call.argumentCount !== 1 || call.loaded || !relocated.has(call.specifier.split("/").slice(0, call.specifier.startsWith("@") ? 2 : 1).join("/"))) continue;
+            let target: string;
+            // require.resolve applies the CommonJS "require" condition, which Bun.resolveSync does not.
+            try { target = await realpath(createRequire(path).resolve(call.specifier)); } catch { continue; }
+            const value = relocate(contained(target).split(sep).join("/"));
+            if (value === undefined) continue;
+            edits.push({ start: call.start, end: call.end, text: JSON.stringify(value) });
+            relocatedCalls.add(call.start);
+          }
           if (!warned.has(path)) {
             warned.add(path);
-            const warnings = moduleLocations(code, local.split(sep).join("/"), analysis);
+            // A relocated package reports only the references left in place.
+            const warnings = image ? unrelocated : moduleLocations(code, file, analysis);
             const owner = warnings.length ? locationPackage(local.split(sep).join("/")) : undefined;
             if (owner) flagged.add(owner);
             locations.total += warnings.length;
             locations.warnings.push(...warnings);
             locations.warnings.sort((a, b) => a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line || a.column - b.column);
             locations.warnings.length = Math.min(locations.warnings.length, diagnosticLimit);
-            const calls = packageResolves(code, local.split(sep).join("/"), kept, analysis);
+            // Rewritten calls are excluded by position before deduplication, so a call left in place with the same specifier is still reported.
+            let calls = packageResolves(code, file, kept, analysis);
+            if (relocatedCalls.size) {
+              const first = new Map<string, ResolveWarning>();
+              for (const call of resolveReferences(code, file, kept, analysis)) if (!relocatedCalls.has(call.start) && !first.has(call.specifier)) first.set(call.specifier, { code: "BUNKO_PACKAGE_RESOLVE", file, line: call.line, column: call.column, specifier: call.specifier });
+              calls = [...first.values()];
+            }
             resolves.total += calls.length;
             resolves.warnings.push(...calls);
             resolves.warnings.sort((a, b) => a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line || a.column - b.column);
@@ -105,6 +157,13 @@ export async function guardedBuild(options: WorkerOptions) {
           if (!local.split("/").includes("node_modules")) {
             rejectApplicationImports(code, path, analysis);
             await validateInputTsconfig(context, path, seenConfigs);
+          }
+          if (edits.length) {
+            // An edit inside another replaced expression is dropped: the outer literal already covers it.
+            const outer = edits.sort((a, b) => a.start - b.start || b.end - a.end).filter((edit, index, all) => !all.some((other, at) => at !== index && other.start <= edit.start && edit.end <= other.end && (other.start !== edit.start || other.end !== edit.end || at < index)));
+            let rewritten = code;
+            for (const edit of outer.sort((a, b) => b.start - a.start)) rewritten = rewritten.slice(0, edit.start) + edit.text + rewritten.slice(edit.end);
+            contents = rewritten;
           }
         }
         return { contents, loader };
@@ -139,7 +198,8 @@ export async function guardedBuild(options: WorkerOptions) {
     locations.packages = locationPackages(flagged, options.dependencies ?? [], edges);
   }
   if (resolves.total) locations.resolves = resolves;
-  return Object.assign(result, { validation, locations });
+  const packageFiles = Object.fromEntries([...relocatedDirectories].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
+  return Object.assign(result, { validation, locations, packageFiles });
 }
 
 if (import.meta.main) {
@@ -154,6 +214,7 @@ if (import.meta.main) {
     await Bun.write(resolve(directory, "meta.json"), JSON.stringify(result.metafile));
     await Bun.write(resolve(directory, "validation.json"), JSON.stringify(result.validation));
     await Bun.write(resolve(directory, "locations.json"), JSON.stringify(result.locations));
+    await Bun.write(resolve(directory, "package-files.json"), JSON.stringify(result.packageFiles));
   } catch (error) {
     const diagnostics = error instanceof AggregateError
       ? (error.errors as (Error & { file?: string })[]).map((entry) => ({ name: entry.name, message: entry.message, ...(entry.file ? { file: entry.file } : {}) }))

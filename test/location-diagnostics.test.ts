@@ -43,8 +43,15 @@ test("flagged dependency packages are derived from the final node_modules segmen
   expect(locationHint(packages.slice(0, 1))).toBe('Add "@google-cloud/spanner" to bunko.external so it stays in node_modules with its module-relative files');
   expect(locationHint(locationPackages(["a", "b"], ["a", "b"], []))).toBe('Add "a", "b" to bunko.external so they stay in node_modules with their module-relative files');
   expect(locationHint([])).toBeUndefined(); expect(locationHint(undefined)).toBeUndefined();
-  // Compile mode rejects bunko.external, so its advice names assets or another mode.
-  expect(locationHint(packages.slice(0, 1), true)).toBe('"@google-cloud/spanner" reads files relative to its own location, and a compiled executable has no node_modules to keep it in (compile mode rejects bunko.external). Ship the files with bunko.assets or bunko.assetMappings and read them from that path, or build this application in bundle or source mode');
+  // Compile mode rejects bunko.external, so its advice names build.packageFiles, with every package that reads its own files, or another mode.
+  expect(locationHint(packages.slice(0, 1), true)).toBe('"@google-cloud/spanner" reads files relative to its own location, and a compiled executable has no node_modules to keep it in (compile mode rejects bunko.external). List "@google-cloud/spanner" in build.packageFiles with the paths inside the package that it reads, so bunko ships those files and points the code at them, or build this application in bundle or source mode');
+  expect(locationHint(packages, true)).toContain('List "@google-cloud/spanner", "@grpc/grpc-js", "google-gax", "orphan" in build.packageFiles with the paths inside each package that they read');
+  // Packages located through require.resolve must be listed too; the build stops before their diagnostics are logged.
+  expect(locationHint(packages.slice(0, 1), true, ["@google-cloud/spanner-api", "google-gax"])).toContain('List "@google-cloud/spanner", "@google-cloud/spanner-api", "google-gax" in build.packageFiles with the paths inside each package that they read');
+  // A compile build whose only problem is a resolve call still names what to list.
+  expect(locationHint(undefined, true, ["probe"])).toBe('"probe" is located through require.resolve, and a compiled executable has no node_modules to keep it in (compile mode rejects bunko.external). List "probe" in build.packageFiles with the paths inside the package that it reads, so bunko ships those files and points the code at them, or build this application in bundle or source mode');
+  expect(locationHint([], false, ["probe"])).toBeUndefined();
+  expect(locationHint(packages.slice(0, 1), false, ["google-gax"])).toBe('Add "@google-cloud/spanner" to bunko.external so it stays in node_modules with its module-relative files');
   expect(locationHint(packages, true)).toStartWith('"@google-cloud/spanner", "orphan" read files relative to their own location (@grpc/grpc-js, google-gax reached through @google-cloud/spanner), and a compiled executable');
   expect(locationHint(packages, true)).not.toContain("Add "); expect(locationHint([], true)).toBeUndefined();
   const valid = { total: 0, warnings: [], packages };
@@ -219,6 +226,7 @@ test("builds report a dependency that locates its own package, replay it from th
     const result = await build({ ...options, output: join(root, output), log: (text) => { logs += text; } });
     if (output === "warm") expect(result.cache.some((c) => c.kind === "app" && c.status === "local")).toBe(true);
     expect(result.images[0]!.locations!.resolves).toEqual(expected);
+    expect(logs).toContain("list the package and those files in build.packageFiles, which ships them and rewrites the call to their path, or ");
     expect(logs).toContain('ship them with assets or assetMappings and point the code at that path. In bundle mode the package can instead stay in node_modules through bunko.external.\nBUNKO_PACKAGE_RESOLVE node_modules/.bun/fixture-msg@1.0.0/node_modules/fixture-msg/index.js:1:53 ("fixture-msg")\n');
   }
   // The policy applies to the diagnostics, not to how the output is produced.

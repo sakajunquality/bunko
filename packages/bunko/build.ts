@@ -56,7 +56,7 @@ import { media, type BaseImage, type Descriptor, type Digest, type Layer, type P
 import { epoch, loadProject, VERSION, type BuildOptions, type Project } from "./config.ts";
 import { platformKey } from "./platforms.ts";
 import { assetEntries, assertNoLayerCollision, fileEntries, hashFile, snapshot, OUTPUT_DIRECTORY } from "./files.ts";
-import { bundle, selectToolchain, unresolvedBundleImport, type Toolchain } from "./toolchain.ts";
+import { bundle, resolvedPackages, selectToolchain, unresolvedBundleImport, type Toolchain } from "./toolchain.ts";
 import { buildDependencyFilters, bundleOutsideBuildScope, dependencyInputs, dependencyPlan, installDependencies, runtimeEntries, type InventoryEntry, type NativeBinary, type DependencyPlan } from "./deps.ts";
 import { workspaceAt } from "./workspace.ts";
 import { byteSize, closureCoversTarget, closureDuplicates, dependencyClosure, closureDirectory, closurePlanInputs, closureStrategy, type ClosureDuplicate, type ClosurePackage } from "./closure.ts";
@@ -583,7 +583,7 @@ async function prepareBuild(options: BuildOptions, context: BuildContext): Promi
           if (application.locations.total) log(`${locationMessage}\n`);
           for (const warning of application.locations.warnings) log(`${warning.code} ${warning.file}:${warning.line}:${warning.column} (${warning.expression})\n`);
           if (application.locations.total > application.locations.warnings.length) log(`BUNKO_MODULE_LOCATION: ${application.locations.total - application.locations.warnings.length} additional warnings omitted\n`);
-          const hint = locationHint(application.locations.packages, project.mode === "compile");
+          const hint = locationHint(application.locations.packages, project.mode === "compile", resolvedPackages(application.locations));
           if (hint) log(`${hint}\n`);
           const resolves = application.locations.resolves;
           if (resolves) {

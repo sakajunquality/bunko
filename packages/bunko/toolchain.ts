@@ -8,8 +8,8 @@ import { locationHint, locationPackage, validateLocations, type LocationDiagnost
 import { aotWarningReader, type AotDiagnostics } from "./aot-diagnostics.ts";
 import { workerCode } from "./worker-code.ts";
 import { packageLicense } from "./inventory.ts";
-import { copyFile, chmod, mkdir, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { copyFile, chmod, lstat, mkdir, open, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import { isBuiltin } from "node:module";
 import { canonicalJSON, object } from "../oci/digest.ts";
 import type { Project } from "./config.ts";
@@ -90,18 +90,69 @@ export function experimentalCompileFlags(build: { trim?: true; aot?: true }, ver
   return [...(build.trim ? ["--trim"] : []), ...(build.aot ? ["--aot"] : [])];
 }
 
+/** Packages that bundled code locates through `require.resolve`, from the package-resolve diagnostics. */
+export function resolvedPackages(locations: LocationDiagnostics): string[] {
+  // Only the package name matters here; a diagnostic's subpath may be anything the scanner accepted.
+  return [...new Set((locations.resolves?.warnings ?? []).map((warning) => warning.specifier.split("/").slice(0, warning.specifier.startsWith("@") ? 2 : 1).join("/")))].sort();
+}
+
+/** Directory, under the image workdir, that holds the files `build.packageFiles` relocates. */
+export const PACKAGE_FILES_DIRECTORY = ".bunko-packages";
+const packageFileLimit = 100_000;
+
+/** Copy each listed path from the installed directory the worker recorded into the application output, as regular files and directories only. */
+export async function shipPackageFiles(packageFiles: Record<string, string[]>, recorded: unknown, contextRoot: string, outdir: string): Promise<number> {
+  const directories = object(recorded, "Relocated package directories");
+  const destination = join(outdir, PACKAGE_FILES_DIRECTORY);
+  if (await lstat(destination).then(() => true, () => false)) throw new Error(`Bun output already contains ${PACKAGE_FILES_DIRECTORY}, which build.packageFiles reserves`);
+  let count = 0;
+  let packageDirectory = "";
+  const copy = async (from: string, to: string, name: string, path: string): Promise<void> => {
+    const info = await lstat(from);
+    if (info.isSymbolicLink()) throw new Error(`build.packageFiles path ${JSON.stringify(path)} in ${JSON.stringify(name)} contains a symbolic link`);
+    if (info.isDirectory()) {
+      await mkdir(to, { recursive: true });
+      for (const entry of (await readdir(from)).sort()) await copy(join(from, entry), join(to, entry), name, path);
+    } else if (info.isFile()) {
+      if (++count > packageFileLimit) throw new Error(`build.packageFiles selects more than ${packageFileLimit} files`);
+      // Native code would bypass the architecture, ELF and libc checks that dependency layers apply.
+      const head = Buffer.alloc(4), handle = await open(from, "r");
+      try { await handle.read(head, 0, 4, 0); } finally { await handle.close(); }
+      if (from.endsWith(".node") || head.equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46]))) throw new Error(`build.packageFiles path ${JSON.stringify(path)} in ${JSON.stringify(name)} contains a native binary (${relative(packageDirectory, from)}); native code must stay in node_modules through bundle mode and bunko.external`);
+      await mkdir(dirname(to), { recursive: true });
+      await copyFile(from, to);
+      await chmod(to, info.mode & 0o111 ? 0o755 : 0o644);
+    } else throw new Error(`build.packageFiles path ${JSON.stringify(path)} in ${JSON.stringify(name)} contains an entry that is not a regular file or directory`);
+  };
+  for (const [name, paths] of Object.entries(packageFiles).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
+    const directory = directories[name];
+    if (directory === undefined) throw new Error(`build.packageFiles lists ${JSON.stringify(name)}, which the bundle does not load`);
+    if (typeof directory !== "string" || isAbsolute(directory) || directory.split("/").includes("..") || !directory.split("/").includes("node_modules")) throw new Error("Invalid relocated package directory");
+    packageDirectory = join(contextRoot, directory);
+    for (const path of paths) {
+      const from = join(contextRoot, directory, path);
+      if (!await lstat(from).then(() => true, () => false)) throw new Error(`build.packageFiles path ${JSON.stringify(path)} does not exist in ${JSON.stringify(name)}`);
+      // lstat follows links in parent components, so each one is checked before the path is read.
+      const parts = path.split("/");
+      for (let depth = 1; depth < parts.length; depth++) if ((await lstat(join(contextRoot, directory, ...parts.slice(0, depth)))).isSymbolicLink()) throw new Error(`build.packageFiles path ${JSON.stringify(path)} in ${JSON.stringify(name)} contains a symbolic link`);
+      await copy(from, join(destination, name, path), name, path);
+    }
+  }
+  return count;
+}
+
 export async function bundle(project: Project, toolchain: Toolchain, root: string, log: (message: string) => void, contextRoot = root, syntax?: SyntaxCache, compileRuntime?: Awaited<ReturnType<typeof downloadRuntime>>): Promise<{ locations: LocationDiagnostics; aotWarnings?: AotDiagnostics; outdir: string; entry: string; entrypoints?: Record<string, string>; inventory: InventoryEntry[]; inputs: string[] }> {
   const outdir = join(root, OUTPUT_DIRECTORY, "out");
   await mkdir(outdir, { recursive: true });
   const home = join(root, OUTPUT_DIRECTORY, "home");
   await mkdir(join(home, "config"), { recursive: true, mode: 0o700 });
-  for (const file of ["errors.json", "meta.json", "validation.json", "locations.json"]) await rm(join(root, OUTPUT_DIRECTORY, file), { force: true });
+  for (const file of ["errors.json", "meta.json", "validation.json", "locations.json", "package-files.json"]) await rm(join(root, OUTPUT_DIRECTORY, file), { force: true });
   const worker = join(root, OUTPUT_DIRECTORY, "worker.js");
   const settings = join(root, OUTPUT_DIRECTORY, "worker.json");
   await writeFile(worker, await workerCode(), { mode: 0o600 });
   const manifest = object(JSON.parse(project.manifestText), "package.json");
   const dependencies = [...new Set(["dependencies", "optionalDependencies", "peerDependencies"].flatMap((field) => Object.keys(object(manifest[field] ?? {}, field))))].sort();
-  await writeFile(settings, JSON.stringify({ target: project.runtimeKind, root, contextRoot, outdir, entrypoint: project.entrypoint, entrypoints: project.entrypoints, external: project.external, minify: project.build.minify, sourcemap: project.build.sourcemap, define: project.build.define, allowUnresolved: project.build.allowUnresolved, alias: project.build.alias, dependencies, dependenciesShipped: project.depsStrategy === "production" && project.external.length > 0 }), { mode: 0o600 });
+  await writeFile(settings, JSON.stringify({ target: project.runtimeKind, root, contextRoot, outdir, entrypoint: project.entrypoint, entrypoints: project.entrypoints, external: project.external, minify: project.build.minify, sourcemap: project.build.sourcemap, define: project.build.define, allowUnresolved: project.build.allowUnresolved, alias: project.build.alias, ...(project.build.packageFiles ? { packageFiles: Object.keys(project.build.packageFiles), packageFilesRoot: posix.join(project.workdir, PACKAGE_FILES_DIRECTORY) } : {}), dependencies, dependenciesShipped: project.depsStrategy === "production" && project.external.length > 0 }), { mode: 0o600 });
   await writeFile(join(root, OUTPUT_DIRECTORY, "bunfig.toml"), "");
   const args = [toolchain.path, "--no-env-file", `--config=${OUTPUT_DIRECTORY}/bunfig.toml`, worker, settings];
   await rm(join(root, OUTPUT_DIRECTORY, "errors.json"), { force: true });
@@ -181,6 +232,10 @@ export async function bundle(project: Project, toolchain: Toolchain, root: strin
     delete map.sourceRoot;
     await writeFile(full, canonicalJSON(map));
   }
+  if (project.build.packageFiles) {
+    const count = await shipPackageFiles(project.build.packageFiles, JSON.parse(await readFile(join(root, OUTPUT_DIRECTORY, "package-files.json"), "utf8")), contextRoot, outdir);
+    log(`Relocated ${Object.keys(project.build.packageFiles).sort().map((name) => JSON.stringify(name)).join(", ")} to ${posix.join(project.workdir, PACKAGE_FILES_DIRECTORY)} (${count} file${count === 1 ? "" : "s"})\n`);
+  }
   // Module-location inlining can bake the random build snapshot into runnable code.
   // A stable host path would still be invalid inside the image; require relocation instead.
   const prefixes = [contextRoot, JSON.stringify(contextRoot).slice(1, -1)];
@@ -192,7 +247,7 @@ export async function bundle(project: Project, toolchain: Toolchain, root: strin
       return value <= 0x10ffff ? String.fromCodePoint(value) : escape;
     });
     if (prefixes.some((prefix) => code.includes(prefix) || decoded.includes(prefix))) {
-      const hint = locationHint(locations.packages, project.mode === "compile");
+      const hint = locationHint(locations.packages, project.mode === "compile", resolvedPackages(locations));
       throw new Error(`Bundle contains a build snapshot path in ${relative(outdir, resolve(outdir, path))}. ${hint ?? "Use source mode or an explicit runtime asset root"}. Module-location warnings cannot waive embedded build paths.`);
     }
   }
@@ -214,6 +269,13 @@ export async function bundle(project: Project, toolchain: Toolchain, root: strin
       }
       directory = dirname(directory);
     }
+  }
+  // A relocated package located only through require.resolve has no bundled input, but its files ship in the image.
+  if (project.build.packageFiles) for (const directory of Object.values(object(JSON.parse(await readFile(join(root, OUTPUT_DIRECTORY, "package-files.json"), "utf8")), "Relocated package directories"))) {
+    const full = resolve(contextRoot, String(directory));
+    if (packageDirectories.has(full)) continue;
+    const pkg = object(await Bun.file(join(full, "package.json")).json(), "Relocated package");
+    if (typeof pkg.name === "string" && typeof pkg.version === "string") { packageDirectories.add(full); inventory.push({ path: relative(contextRoot, full), name: pkg.name, version: pkg.version, license: packageLicense(pkg.license) }); }
   }
   inventory.sort((a, b) => a.path.localeCompare(b.path));
   if (project.mode === "compile") {
