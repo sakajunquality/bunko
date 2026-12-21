@@ -121,7 +121,8 @@ export async function bundle(project: Project, toolchain: Toolchain, root: strin
   for (const [path, value] of Object.entries(outputs)) {
     const full = resolve(outdir, path);
     if (relative(outdir, full).startsWith("..")) throw new Error("Bun output escaped the output directory");
-    if (path.endsWith(".node")) throw new Error("Native modules must be declared in bunko.external");
+    // Compile mode rejects runtime externals, so the bundle-mode advice would be a dead end there.
+    if (path.endsWith(".node")) throw new Error(project.mode === "compile" ? `Compile mode cannot package the native addon ${path}; use bundle mode with the package in bunko.external, or remove the import from the compiled entrypoint` : "Native modules must be declared in bunko.external");
     const output = object(value, "Bun output");
     if (Array.isArray(output.imports)) {
       for (const value of output.imports) {

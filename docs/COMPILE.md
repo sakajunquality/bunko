@@ -89,6 +89,17 @@ Bun 1.5 also added an experimental ahead-of-time compiler. `build.aot`, also fro
 
 The authenticated runtime, the release revision check and the ELF checks apply unchanged. For `examples/compile` built on a linux/arm64 host with Bun 1.5.0, the compressed application layer measured 35.03 MB with `aot` and 8.78 MB with `aot` and `trim` together, against 78.87 MB by default; both variants passed `--verify-deterministic` and ran as containers. linux/amd64 was exercised only under emulation (35.89 MB and 8.88 MB), musl hosts have not been exercised, and no checked-in smoke test builds these variants.
 
+Those sizes come from a program of a few lines and do not carry over to a real server. The expected benefit of `aot` is startup time, not size: the generated machine code grows with the bundle and can outweigh the JIT it leaves out. One report for a server with about 27 MB of bundled JavaScript, built on a linux/amd64 host with Bun 1.5.0 and bunko 0.12.12, measured:
+
+| Build | Executable | Application layer (compressed) | Time to ready |
+|---|---|---|---|
+| default | 177.9 MB | 84.8 MB | 624 ms |
+| `trim` | 105.5 MB | 47.0 MB | 623 ms |
+| `aot` | 226.9 MB | 107.7 MB | 112 ms |
+| `aot` and `trim` | 226.5 MB | 107.5 MB | not measured |
+
+There `aot` made the executable larger while starting about 5.5 times faster, and `trim` removed almost nothing once `aot` was enabled. Bunko passes both flags to Bun unchanged, so the combined effect is Bun's. Measure your own application with `trim`, with `aot` and with both before choosing: the combination that was smallest for the example was the largest here.
+
 ## Validation
 
 The checked-in [compile smoke test](../test/compile-smoke.ts), run with `bun run test:compile-smoke`, checks deterministic compiled images, literal dynamic imports, declared runtime assets, architecture, and authenticated runtime revision by executing containers. [musl validation](MUSL.md#diagnostics-and-validation) also exercises compiled Alpine images. These require the repository's development dependencies and Docker in addition to the compiler prerequisites.

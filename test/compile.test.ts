@@ -42,3 +42,12 @@ test("experimental compile flags require Bun 1.5 and AOT refuses to cross-compil
   expect(() => experimentalCompileFlags({ aot: true }, "1.5.0", "amd64", linux)).toThrow("build.aot cannot cross-compile: run bunko on linux/amd64");
   expect(() => experimentalCompileFlags({ aot: true }, "1.5.0", "arm64", { platform: "darwin", arch: "arm64" })).toThrow("host is darwin/arm64");
 });
+
+test("a named entrypoint in compile mode names the single-file form", async () => {
+  const root = await mkdtemp(join(tmpdir(), "bunko-compile-test-")); directories.push(root);
+  const load = async (bunko: unknown) => { await writeFile(join(root, "package.json"), JSON.stringify({ name: "compile-fixture", module: "index.ts", bunko })); return loadProject({ path: root, mode: "compile" }); };
+  await writeFile(join(root, "index.ts"), "console.log(1);"); await writeFile(join(root, "worker.ts"), "console.log(2);");
+  await expect(load({ entrypoints: { api: "index.ts" } })).rejects.toThrow('Named entrypoints require bundle mode or source mode; compile mode takes a single file: replace entrypoints with "entrypoint": "index.ts"');
+  await expect(load({ entrypoints: { api: "index.ts" }, defaultEntrypoint: "api" })).rejects.toThrow('replace entrypoints and defaultEntrypoint with "entrypoint": "index.ts"');
+  await expect(load({ entrypoints: { api: "index.ts", worker: "worker.ts" } })).rejects.toThrow("build each one as its own compile-mode target, or dispatch on process.argv inside one entrypoint");
+});
