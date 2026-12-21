@@ -7,24 +7,52 @@ export interface AotDiagnostics { total: number; counts: Record<string, number>;
 
 const codePattern = /^TS\d{1,9}$/, messageLimit = 1024;
 
-/** Extracts `warn: TS<n>: <message>` records and their `at <file>:<line>:<column>` line. Source excerpts are dropped: a minified bundle is one very long line. */
-export function parseAotWarnings(stderr: string, roots: string[]): AotDiagnostics {
-  const diagnostics: AotDiagnostics = { total: 0, counts: {}, warnings: [] };
-  const lines = stderr.split("\n");
-  for (let index = 0; index < lines.length; index++) {
-    const match = /^warn: (TS\d{1,9}): (.*)$/.exec(lines[index]!.replace(/\x1b\[[0-9;]*m/g, "").trimEnd());
-    if (!match) continue;
-    const warning: AotWarning = { code: match[1]!, message: match[2]!.replace(/[\x00-\x1f]/g, " ").slice(0, messageLimit) };
-    const at = /^\s+at (.+):(\d{1,9}):(\d{1,9})$/.exec((lines[index + 1] ?? "").replace(/\x1b\[[0-9;]*m/g, "").trimEnd());
+const lineLimit = 4096, tailLines = 200, plain = (line: string) => line.replace(/\x1b\[[0-9;]*m/g, "").trimEnd();
+
+/** Incremental reader of the compiler's stderr. Bun prints a source excerpt per warning, which for a minified bundle
+ * can repeat the whole program, so lines are cut at `lineLimit` while streaming and memory stays bounded.
+ * `tail()` is the end of that output, with the same cut, for reporting a failed compile. */
+export function aotWarningReader(roots: string[]): { push(text: string): void; finish(): AotDiagnostics; tail(): string } {
+  const diagnostics: AotDiagnostics = { total: 0, counts: {}, warnings: [] }, tail: string[] = [];
+  let pending = "", last: AotWarning | undefined;
+  const line = (raw: string) => {
+    tail.push(raw); if (tail.length > tailLines) tail.shift();
+    const text = plain(raw), match = /^warn: (TS\d{1,9}): (.*)$/.exec(text);
+    if (match) {
+      last = { code: match[1]!, message: match[2]!.replace(/[\x00-\x1f]/g, " ").slice(0, messageLimit) };
+      diagnostics.total++;
+      diagnostics.counts[last.code] = (diagnostics.counts[last.code] ?? 0) + 1;
+      if (diagnostics.warnings.length < diagnosticLimit) diagnostics.warnings.push(last);
+      return;
+    }
     // Only a path inside the output directory is recorded: the directory itself is a random build location.
-    const root = at ? roots.find((root) => at[1]!.startsWith(`${root}/`)) : undefined;
-    if (at && root !== undefined && validFile(at[1]!.slice(root.length + 1))) Object.assign(warning, { file: at[1]!.slice(root.length + 1), line: Number(at[2]), column: Number(at[3]) });
-    diagnostics.total++;
-    diagnostics.counts[warning.code] = (diagnostics.counts[warning.code] ?? 0) + 1;
-    if (diagnostics.warnings.length < diagnosticLimit) diagnostics.warnings.push(warning);
-  }
-  diagnostics.counts = Object.fromEntries(Object.entries(diagnostics.counts).sort(([a], [b]) => a < b ? -1 : 1));
-  return diagnostics;
+    const at = last ? /^\s+at (.+):(\d{1,9}):(\d{1,9})$/.exec(text) : null, root = at ? roots.find((root) => at[1]!.startsWith(`${root}/`)) : undefined;
+    if (at && root !== undefined && validFile(at[1]!.slice(root.length + 1))) Object.assign(last!, { file: at[1]!.slice(root.length + 1), line: Number(at[2]), column: Number(at[3]) });
+    last = undefined;
+  };
+  return {
+    push(text) {
+      for (let start = 0; start < text.length;) {
+        const end = text.indexOf("\n", start), piece = text.slice(start, end < 0 ? text.length : end);
+        if (pending.length < lineLimit) pending += piece.slice(0, lineLimit - pending.length);
+        if (end < 0) break;
+        line(pending); pending = ""; start = end + 1;
+      }
+    },
+    finish() {
+      if (pending) { line(pending); pending = ""; }
+      diagnostics.counts = Object.fromEntries(Object.entries(diagnostics.counts).sort(([a], [b]) => a < b ? -1 : 1));
+      return diagnostics;
+    },
+    tail: () => [...tail, ...(pending ? [pending] : [])].join("\n") + "\n",
+  };
+}
+
+/** Extracts `warn: TS<n>: <message>` records and their `at <file>:<line>:<column>` line; source excerpts are dropped. */
+export function parseAotWarnings(stderr: string, roots: string[]): AotDiagnostics {
+  const reader = aotWarningReader(roots);
+  reader.push(stderr);
+  return reader.finish();
 }
 
 const validFile = (file: unknown) => typeof file === "string" && file.length > 0 && file.length <= 4096 && !/[\x00-\x1f\\]/.test(file) && !file.startsWith("/") && !file.split("/").some((s) => s === ".." || s === "." || !s);

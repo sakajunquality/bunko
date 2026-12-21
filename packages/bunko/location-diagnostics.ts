@@ -1,5 +1,5 @@
 import { lexicalScopes, type Scope } from "./lexical-scopes.ts";
-import { forEachChild, is, isImportMeta, isNonReferenceIdentifier, isReferencedJSXName, member, parseSource, stringValue, type Node, type SourceFile } from "./parser.ts";
+import { forEachChild, is, isImportMeta, isNonReferenceIdentifier, isReferencedJSXName, member, parseSource, propertyName, stringValue, type Node, type SourceFile } from "./parser.ts";
 
 export const locationMessage = "Bundling may relocate this module-relative path. Use an explicit runtime asset root and verify file reads in the image.";
 export interface LocationWarning { code: "BUNKO_MODULE_LOCATION"; file: string; line: number; column: number; expression: string }
@@ -43,16 +43,39 @@ export function moduleLocations(code: string, file: string, analysis?: () => Sou
   return [...found.values()];
 }
 
-/** Literal `require.resolve("<package>")` calls for bare specifiers, through the module's own `require` or one made by `createRequire`; `kept` names specifiers that still resolve at run time (builtins and runtime externals). Advisory syntax analysis only. */
+const moduleBuiltin = (node: Node | null | undefined) => ["module", "node:module"].includes(stringValue(node) ?? "");
+/** `require("node:module")` through the module's own require. */
+const requiresModule = (node: Node | null | undefined) => is(node, "CallExpression") && is(node.callee, "Identifier") && node.callee.name === "require" && moduleBuiltin(node.arguments[0]);
+
+/** Literal `require.resolve("<package>")` calls for bare specifiers, through the module's own `require` or one made by node:module's `createRequire`; `kept` names specifiers that still resolve at run time (builtins and runtime externals). Advisory syntax analysis only. */
 export function packageResolves(code: string, file: string, kept: (specifier: string) => boolean, analysis?: () => SourceFile): ResolveWarning[] {
   // Escaped identifiers also need parsing, even when their spelling hides the call.
   if (!/resolve|\\/.test(code)) return [];
   const source = analysis?.() ?? parseSource(code, file);
   const { scopes } = lexicalScopes(source, false);
-  // A local binding named `require` is the runtime resolver only when createRequire produced it.
-  const created = new Set<string>();
+  const binding = (node: Node, name: string) => { for (let s: Scope | undefined = scopes.get(node); s; s = s.parent) if (s.names.has(name)) return s; };
+  // Names for node:module and its createRequire, then the bindings createRequire initialized. A local
+  // binding named `require` is the runtime resolver only when it is one of those.
+  const factories = new Set<string>(), modules = new Set<string>(), created = new Map<Scope, Set<string>>();
+  (function imports(node: Node) {
+    if (is(node, "ImportDeclaration") && moduleBuiltin(node.source)) for (const item of node.specifiers) {
+      if (is(item, "ImportSpecifier")) { if (propertyName(item.imported) === "createRequire") factories.add(item.local.name); }
+      else modules.add(item.local.name);
+    }
+    if (is(node, "VariableDeclarator") && requiresModule(node.init)) {
+      if (is(node.id, "Identifier")) modules.add(node.id.name);
+      else if (is(node.id, "ObjectPattern")) for (const item of node.id.properties) if (is(item, "ObjectProperty") && !item.computed && propertyName(item.key) === "createRequire" && is(item.value, "Identifier")) factories.add(item.value.name);
+    }
+    forEachChild(node, imports);
+  })(source);
   (function collect(node: Node) {
-    if (is(node, "VariableDeclarator") && is(node.id, "Identifier") && (is(node.init, "CallExpression") || is(node.init, "OptionalCallExpression")) && ((is(node.init.callee, "Identifier") && node.init.callee.name === "createRequire") || member(node.init.callee)?.name === "createRequire")) created.add(node.id.name);
+    if (is(node, "VariableDeclarator") && is(node.id, "Identifier") && is(node.init, "CallExpression")) {
+      const callee = node.init.callee, access = member(callee);
+      if (is(callee, "Identifier") ? factories.has(callee.name) : access?.name === "createRequire" && (is(access.base, "Identifier") ? modules.has(access.base.name) : requiresModule(access.base))) {
+        const scope = binding(node, node.id.name);
+        if (scope) (created.get(scope) ?? created.set(scope, new Set()).get(scope)!).add(node.id.name);
+      }
+    }
     forEachChild(node, collect);
   })(source);
   const found = new Map<string, ResolveWarning>();
@@ -60,9 +83,8 @@ export function packageResolves(code: string, file: string, kept: (specifier: st
     if (is(node, "CallExpression") || is(node, "OptionalCallExpression")) {
       const access = member(node.callee), specifier = stringValue(node.arguments[0]);
       if (access?.name === "resolve" && is(access.base, "Identifier") && specifier !== undefined && specifier.length <= 512 && /^(?:@[a-zA-Z0-9_.-]+\/)?[a-zA-Z0-9_.-]+(?:\/[^\x00-\x1f\\]*)?$/.test(specifier) && !specifier.startsWith(".") && !kept(specifier) && !found.has(specifier)) {
-        let shadowed = false;
-        for (let s: Scope | undefined = scopes.get(node); s; s = s.parent) if (s.names.has(access.base.name)) { shadowed = true; break; }
-        if (access.base.name === "require" && !shadowed || created.has(access.base.name)) {
+        const scope = binding(node, access.base.name);
+        if (scope ? created.get(scope)?.has(access.base.name) : access.base.name === "require") {
           const point = node.loc!.start;
           found.set(specifier, { code: "BUNKO_PACKAGE_RESOLVE", file, line: point.line, column: point.column + 1, specifier });
         }

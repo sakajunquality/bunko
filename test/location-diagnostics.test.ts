@@ -186,6 +186,10 @@ test("package-resolve analysis reports literal require.resolve calls for package
   // Equivalent spellings and resolvers made by createRequire are the same runtime lookup.
   expect(packageResolves('require /* c */ .resolve("a"); require["resolve"]("b"); \\u0072equire.resolve("c");', "x.js", kept).map((w) => w.specifier)).toEqual(["a", "b", "c"]);
   expect(packageResolves('import { createRequire } from "node:module"; import m from "node:module"; const require = createRequire(import.meta.url), req = m.createRequire(import.meta.url); require.resolve("a"); req.resolve("b"); other.resolve("c");', "x.mjs", kept).map((w) => w.specifier)).toEqual(["a", "b"]);
+  expect(packageResolves('const { createRequire: make } = require("module"); const one = make(__filename), two = require("node:module").createRequire(__filename); one.resolve("a"); two.resolve("b");', "x.cjs", kept).map((w) => w.specifier)).toEqual(["a", "b"]);
+  // A resolver is a binding, not a name: a shadowing parameter and an unrelated createRequire are not resolvers.
+  expect(packageResolves('import { createRequire } from "node:module"; const req = createRequire(import.meta.url); function f(req) { return req.resolve("shadowed"); } const fake = other.createRequire(); fake.resolve("fake"); function createRequireLocal() {} const mine = createRequireLocal(); mine.resolve("mine");', "x.mjs", kept)).toEqual([]);
+  expect(packageResolves('function createRequire() { return { resolve: (x) => x }; } const req = createRequire(); req.resolve("local");', "x.js", kept)).toEqual([]);
   const warnings = packageResolves('const a = require.resolve("google-gax");\nrequire.resolve("@scope/api/package.json", {}); require?.resolve(`google-gax`);', "node_modules/google-gax/build/src/grpc.js", kept);
   expect(warnings).toEqual([
     { code: "BUNKO_PACKAGE_RESOLVE", file: "node_modules/google-gax/build/src/grpc.js", line: 1, column: 11, specifier: "google-gax" },

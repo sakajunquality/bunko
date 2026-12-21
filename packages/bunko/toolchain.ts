@@ -4,7 +4,7 @@ import { supportedBunVersion, supportedBunRange } from "./bun-version.ts";
 import { runtimeELF, releaseRevision, type downloadRuntime } from "./runtime-download.ts";
 import { runtimeNotices } from "./runtime-notices.ts";
 import { locationHint, validateLocations, type LocationDiagnostics } from "./location-diagnostics.ts";
-import { parseAotWarnings, type AotDiagnostics } from "./aot-diagnostics.ts";
+import { aotWarningReader, type AotDiagnostics } from "./aot-diagnostics.ts";
 import { workerCode } from "./worker-code.ts";
 import { packageLicense } from "./inventory.ts";
 import { copyFile, chmod, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
@@ -200,11 +200,17 @@ export async function bundle(project: Project, toolchain: Toolchain, root: strin
     try {
       const compiled = spawn([toolchain.path, "build", `./${candidates[0]![0]}`, "--compile", ...(project.runtimeArgs.length ? [`--compile-exec-argv=${project.runtimeArgs.join(" ")}`] : []), `--target=${target}`, `--compile-executable-path=${runtimePath}`, ...(project.build.minify ? ["--minify"] : []), ...experimental, `--outfile=${executable}`, `--config=${join(root, OUTPUT_DIRECTORY, "bunfig.toml")}`, "--env=disable", "--no-env-file"],
         { cwd: outdir, env: { HOME: home, XDG_CONFIG_HOME: join(home, "config"), PATH: process.env.PATH ?? "", TZ: "UTC", LANG: "C", LC_ALL: "C" }, stdout: "pipe", stderr: "pipe" });
-      // The AOT compiler prints a source excerpt per warning, which for a minified bundle is the whole program on one line.
-      // Its output is therefore held back and replaced by one line per warning; a failed compile still shows it unchanged.
-      const [, held, code] = await Promise.all([drain(compiled.stdout), project.build.aot ? new Response(compiled.stderr).text() : drain(compiled.stderr).then(() => ""), compiled.exited]);
-      if (code && held) log(held);
-      if (!code && project.build.aot) aotWarnings = parseAotWarnings(held, [outdir, await realpath(outdir)]);
+      // The AOT compiler prints a source excerpt per warning, which for a minified bundle can be the whole program on one line.
+      // Its output is therefore read incrementally into one bounded record per warning; a failed compile shows its bounded tail.
+      const reader = project.build.aot ? aotWarningReader([outdir, await realpath(outdir)]) : undefined;
+      const read = async (stream: ReadableStream<Uint8Array>) => {
+        const decoder = new TextDecoder();
+        for await (const chunk of stream) reader!.push(decoder.decode(chunk, { stream: true }));
+        reader!.push(decoder.decode());
+      };
+      const [, , code] = await Promise.all([drain(compiled.stdout), reader ? read(compiled.stderr) : drain(compiled.stderr), compiled.exited]);
+      if (reader && code) log(reader.tail());
+      if (reader && !code) aotWarnings = reader.finish();
       if (code) throw new Error(`Bun compile failed (exit ${code})${project.build.aot ? "; build.aot is experimental and also requires the host libc to match runtime.libc" : ""}`);
       compiledSuccessfully = true;
     } finally {

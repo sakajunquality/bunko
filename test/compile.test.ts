@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadProject } from "../packages/bunko/config.ts";
 import { bundle, experimentalCompileFlags, selectToolchain } from "../packages/bunko/toolchain.ts";
-import { aotFailures, aotSummary, parseAotWarnings, validateAotDiagnostics } from "../packages/bunko/aot-diagnostics.ts";
+import { aotFailures, aotSummary, aotWarningReader, parseAotWarnings, validateAotDiagnostics } from "../packages/bunko/aot-diagnostics.ts";
 
 const directories: string[] = [];
 afterEach(async () => { await Promise.all(directories.splice(0).map((path) => rm(path, { recursive: true, force: true }))); });
@@ -79,6 +79,11 @@ unrelated: TS1: not a warning
   expect([many.total, many.warnings.length]).toEqual([150, 100]);
   expect(validateAotDiagnostics(many).total).toBe(150);
   for (const invalid of [{ ...parsed, total: 4 }, { ...parsed, counts: { TS100058: 3 } }, { ...parsed, counts: { nope: 3 } }, { ...parsed, warnings: [{ ...parsed.warnings[0], file: "/host/index.js" }, ...parsed.warnings.slice(1)] }, { ...parsed, warnings: [{ code: "TS100058", message: "x", line: 1 }, ...parsed.warnings.slice(1)] }, { ...parsed, warnings: [{ code: "TS9", message: "x" }, ...parsed.warnings.slice(1)] }]) expect(() => validateAotDiagnostics(invalid)).toThrow(/Invalid AOT/);
+  // Streaming input split anywhere gives the same records, and an oversized excerpt line is cut, not retained.
+  const reader = aotWarningReader([outdir]);
+  for (const piece of (`1 | ${"x".repeat(100_000)}\n` + stderr).match(/[\s\S]{1,7}/g)!) reader.push(piece);
+  expect(reader.tail().length).toBeLessThan(8192);
+  expect(reader.finish()).toEqual(parsed);
   expect(aotFailures(parsed, "warn")).toEqual([]);
   expect(aotFailures(parsed, "error")).toEqual(["TS100058", "TS100064"]);
   expect(aotFailures(parsed, ["TS100064", "TS100096"])).toEqual(["TS100064"]);
