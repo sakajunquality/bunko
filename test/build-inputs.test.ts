@@ -172,6 +172,21 @@ test("data imports may name a file inside an installed package, and rejected one
   }
 });
 
+test("a package data import that the build target resolves to another file fails", async () => {
+  const { source } = await fixture();
+  const pkg = join(source, "node_modules/cond");
+  await mkdir(pkg, { recursive: true });
+  await writeFile(join(pkg, "package.json"), JSON.stringify({ name: "cond", version: "1.0.0", exports: { "./data": { bun: "./bun.txt", default: "./node.txt" }, "./node.txt": "./node.txt" } }));
+  await writeFile(join(pkg, "bun.txt"), "bun"); await writeFile(join(pkg, "node.txt"), "node");
+  await writeFile(join(source, "src/server.ts"), 'import data from "cond/data" with { type: "text" }; console.log(data);');
+  const node = () => guardedBuild({ target: "node", root: source, contextRoot: source, entrypoint: "src/server.ts", outdir: join(source, "out-node"), external: [], minify: false, sourcemap: "none", define: {} });
+  const failed = await node().catch((error: Error) => error);
+  expect(failed instanceof Error ? failed.message : failed.logs.map((entry) => entry.message).join()).toContain('Data import "cond/data" in src/server.ts resolves to a different file for this build target');
+  expect((await run(source)).success).toBe(true);
+  await writeFile(join(source, "src/server.ts"), 'import data from "cond/node.txt" with { type: "text" }; console.log(data);');
+  expect((await node()).success).toBe(true);
+});
+
 test("a file that is not JavaScript and is named in require.resolve fails with the caller and the setting that relocates it", async () => {
   const { source } = await fixture();
   const pkg = join(source, "node_modules/fonts");

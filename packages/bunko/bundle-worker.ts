@@ -210,6 +210,10 @@ export async function guardedBuild(options: WorkerOptions) {
         try { candidates.push(await realpath(Bun.resolveSync(item.original ?? item.path, dirname(importer)))); } catch { /* Builtins and virtual imports have no file path. */ }
         const target = candidates.find((path) => dataLoaders.has(path));
         if (target && dataImports.get(importer)?.get(item.original ?? item.path) !== dataLoaders.get(target)) throw new Error("A file cannot mix data-loader and ordinary imports");
+        // A package data import is registered at the file Bun's runtime conditions select; the bundler may select another (a "node" export for the Node target), which then never received the loader.
+        const declared = dataImports.get(importer)?.get(item.original ?? item.path);
+        const loaded = (await Promise.all(candidates.slice(0, 2).map((path) => realpath(path).catch(() => undefined)))).find((path) => path !== undefined && owners.has(path));
+        if (declared && loaded !== undefined && dataLoaders.get(loaded) !== declared) throw new Error(`Data import ${JSON.stringify(item.original ?? item.path)} in ${contained(importer).split(sep).join("/")} resolves to a different file for this build target than the one its ${JSON.stringify(declared)} loader was registered for; import the file by its path inside the package`);
         // Package-level edges explain which declared dependency loads a flagged transitive package.
         const imported = candidates.find((path) => owners.has(path));
         if (imported !== undefined && owners.get(imported) !== undefined) edges.push([owners.get(importer), owners.get(imported)!]);
