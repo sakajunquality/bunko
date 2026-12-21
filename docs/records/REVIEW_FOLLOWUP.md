@@ -6,7 +6,7 @@
 
 URI validation applies to the decoded YAML value and never trims it. A non-template scalar starting with `bunko://` fails with `Invalid bunko reference` if its value includes whitespace. A final newline retained by `|`, `|+`, `>`, or `>+` therefore causes a pre-build failure. A single-line `|-` or `>-` removes that newline and resolves normally, while embedded whitespace or a trailing space still fails.
 
-This is intentional strict URI validation. The [current specification](SPEC.md#10-resolve) now states the rule explicitly rather than implying every block style is accepted. Regression tests cover clipped/kept/stripped literal and folded scalars, retained header comments, CRLF, and invalid whitespace. Existing tests also verify invalid references cause no Registry requests.
+This is intentional strict URI validation. The [current specification](../SPEC.md#10-resolve) now states the rule explicitly rather than implying every block style is accepted. Regression tests cover clipped/kept/stripped literal and folded scalars, retained header comments, CRLF, and invalid whitespace. Existing tests also verify invalid references cause no Registry requests.
 
 ## Workspace pattern normalization
 
@@ -16,7 +16,7 @@ Both discovery paths now normalize leading `./` segments and trailing slashes be
 
 ## Dependency syntax scan cost
 
-The cost observation was confirmed for the implementation measured below. These TypeScript parser timings are historical; see [parser design and validation](PARSER.md) for the current implementation. Minifying the CLI does not itself reduce parsing work.
+The cost observation was confirmed for the implementation measured below. These TypeScript parser timings are historical; see [parser design and validation](../PARSER.md) for the current implementation. Minifying the CLI does not itself reduce parsing work.
 
 The reproducible benchmark is:
 
@@ -33,7 +33,7 @@ On macOS arm64 with Bun 1.3.11, the repository's installed development dependenc
 | typescript/lib/typescript.js | 884 ms, 574 ms, 507 ms |
 | Complete dependency tree | 2,061 ms, 1,371 ms, 1,598 ms |
 
-[Raw measurements](validation/2026-09-08-syntax-scan.json) include discovery time. The timings include file reads and the actual macro guard, but exclude dependency installation, bundling, compression, Registry I/O, and CLI startup. They mix the initial and subsequent passes and are not cold-cache benchmarks. The full guard repeats for each bundle, including platform and determinism builds. A tree large enough to require tens of seconds was not measured here.
+[Raw measurements](../validation/2026-09-08-syntax-scan.json) include discovery time. The timings include file reads and the actual macro guard, but exclude dependency installation, bundling, compression, Registry I/O, and CLI startup. They mix the initial and subsequent passes and are not cold-cache benchmarks. The full guard repeats for each bundle, including platform and determinism builds. A tree large enough to require tens of seconds was not measured here.
 
 The distributed CLI is now minified: the candidate measured approximately 3.90 MB, compared with 9.24 MB for the same source without minification, including complete license notices. The prepared release and ordinary `bun run build` use the same minification setting. Tests exercise installed version/resolve commands, actual bundled builds, license retention, and rejection of an executable macro before its side effect.
 

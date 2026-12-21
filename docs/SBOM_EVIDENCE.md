@@ -79,7 +79,7 @@ A revision-indexed component manifest could expose dependencies scanners miss, b
 
 ### Base inventory contract
 
-Reading package-manager databases is still a form of OS inventory collection. The existing [retained contract](RECHECK.md) remains unchanged by this PR. A future opt-in parser should clearly revise that contract rather than rename scanning. `base-inspect.ts` traverses layers for filesystem semantics; this does not make retaining every file body free. Reuse selected, bounded database reads, respect whiteouts and symlinks, and record package-manager/distro/architecture identity. Distroless fragments and APK database records need independent fixtures. Imported base SBOMs must remain available for images without usable databases. Missing databases mean unknown coverage, not an empty OS.
+Reading package-manager databases is still a form of OS inventory collection. The existing [retained contract](records/RECHECK.md) remains unchanged by this PR. A future opt-in parser should clearly revise that contract rather than rename scanning. `base-inspect.ts` traverses layers for filesystem semantics; this does not make retaining every file body free. Reuse selected, bounded database reads, respect whiteouts and symlinks, and record package-manager/distro/architecture identity. Distroless fragments and APK database records need independent fixtures. Imported base SBOMs must remain available for images without usable databases. Missing databases mean unknown coverage, not an empty OS.
 
 ### Consumption and operation
 

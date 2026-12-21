@@ -38,7 +38,7 @@ The target platforms are Linux amd64 and arm64. Compile validation compares inde
 
 The tag workflow verifies signed provenance in a separate job against the exact release ref and source commit, including rejection of the wrong source identity, before uploading immutable assets. The container workflow separately verifies the published CLI's provenance, validates both builders and applications, then publishes and attests its image index. After publication, compare the anonymous download to the candidate hash above and verify the exact tag/commit provenance before execution.
 
-No cloud registry interoperability results from earlier releases are attributed to rc.4. The generic application and font fixtures do not certify external workloads. Private ECR and application-machine acceptance remain separate, explicitly unverified items. See [registry coverage](../REGISTRIES.md) and [remote acceptance](../validation-request.html).
+No cloud registry interoperability results from earlier releases are attributed to rc.4. The generic application and font fixtures do not certify external workloads. Private ECR and application-machine acceptance remain separate, explicitly unverified items. See [registry coverage](../REGISTRIES.md) and [remote acceptance](../records/validation-request.html).
 
 ## Published CLI verification
 

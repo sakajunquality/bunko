@@ -14,7 +14,7 @@ The reported callers are `packages/bunko/cli.ts` and
 path matched against a glob, not a regular expression compiled from that path.
 Confirm that exact receiver and argument order in each finding before
 classifying it. CLI arguments and project configuration are trusted operator
-inputs under the model described in [SECURITY.md](../SECURITY.md).
+inputs under the model described in [SECURITY.md](../../SECURITY.md).
 
 Re-review if the receiver, pattern source, or trust boundary changes. This
 reasoning does not establish a general complexity guarantee for glob matching.

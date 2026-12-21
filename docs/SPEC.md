@@ -1,6 +1,6 @@
 # Bunko implementation specification
 
-2026-09-08. This document describes the implemented contract. See [DESIGN.md](DESIGN.md) for future design, [the archived v0.1 proposal](archive/SPEC-v0.1.md) for the original concept, and [VALIDATION.md](VALIDATION.md) for measurements and unverified behavior.
+2026-09-08. This document describes the implemented contract. See [DESIGN.md](DESIGN.md) for future design, [the archived v0.1 proposal](archive/SPEC-v0.1.md) for the original concept, and [VALIDATION.md](records/VALIDATION.md) for measurements and unverified behavior.
 
 ## 1. Scope
 
@@ -159,7 +159,7 @@ Determinism verification bypasses persistent layer caches on both runs and compa
 
 `bun run check` runs typechecking and offline unit/integration tests. Python tarfile independently checks tar/PAX and Docker archive output. `test:build-smoke` uses real Distribution, public npm/base images, and Docker to verify both build platforms, determinism, dependency/asset reuse after source edits, verified pull/run, and local loading.
 
-Cloud Registry coverage is recorded per provider in the [Registry matrix](REGISTRIES.md). Arbitrary native ABIs, live HTML serving, other Bun versions, and repeated comparative performance measurements remain unverified. [Validation records](VALIDATION.md) distinguish measurements from limitations.
+Cloud Registry coverage is recorded per provider in the [Registry matrix](REGISTRIES.md). Arbitrary native ABIs, live HTML serving, other Bun versions, and repeated comparative performance measurements remain unverified. [Validation records](records/VALIDATION.md) distinguish measurements from limitations.
 
 ## 8. Workspaces and multiple targets
 
@@ -235,7 +235,7 @@ Reports use schemaVersion 4, command=resolve, status, and targets. Success adds 
 
 `resolveDocuments(options)` returns `{output,targets}` without writing stdout. The preparation API returns finish/dispose functions. Finish may be called once; callers must always dispose.
 
-The [correctness review follow-up](REVIEW_FIXES.md) records transfer deadlines, normalized Registry origins, upload-status compatibility, cache-key invalidation, and validation of these fixes.
+The [correctness review follow-up](records/REVIEW_FIXES.md) records transfer deadlines, normalized Registry origins, upload-status compatibility, cache-key invalidation, and validation of these fixes.
 
 ## 11. Supply-chain metadata and compile
 
