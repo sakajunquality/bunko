@@ -14,9 +14,31 @@ const packageName = /^(?:@[a-zA-Z0-9_.-]+\/)?[a-zA-Z0-9_.-]+$/;
 const expressions = new Set(["dir", "dirname", "path", "filename", "url"]);
 const globals = new Set(["__dirname", "__filename"]);
 export const diagnosticLimit = 100;
+const wrappers = new Set(["ParenthesizedExpression", "TSAsExpression", "TSSatisfiesExpression", "TSNonNullExpression", "TSTypeAssertion", "TypeCastExpression"]);
+/** The expression inside parentheses and type-only wrappers, which do not change what it evaluates to. */
+function unwrap(node: Node | null | undefined): Node | null | undefined {
+  while (node && wrappers.has(node.type)) node = (node as { expression: Node }).expression;
+  return node;
+}
+/** The nearest ancestor that is not a transparent wrapper, and the child of it that leads to the node. */
+function effectiveParent(node: Node, ancestors: Node[]): { parent?: Node; child: Node; grandparent?: Node } {
+  let child = node, index = ancestors.length - 1;
+  while (index >= 0 && wrappers.has(ancestors[index]!.type)) child = ancestors[index--]!;
+  return { parent: ancestors[index], child, grandparent: ancestors[index - 1] };
+}
+/** The node is written: an assignment or update target, a loop target or part of a destructuring pattern. */
+function written(node: Node, ancestors: Node[]): boolean {
+  const { parent, child, grandparent } = effectiveParent(node, ancestors);
+  if (is(parent, "AssignmentExpression") || is(parent, "AssignmentPattern")) return parent.left === child;
+  if (is(parent, "UpdateExpression")) return parent.argument === child;
+  if (is(parent, "ForOfStatement") || is(parent, "ForInStatement")) return parent.left === child;
+  if (is(parent, "ObjectProperty")) return parent.value === child && is(grandparent, "ObjectPattern");
+  return is(parent, "ArrayPattern") || is(parent, "RestElement");
+}
 
 /** A module-location expression with its source range: what `moduleLocations` reports and `build.packageFiles` replaces with a literal. */
-export interface LocationReference { start: number; end: number; line: number; column: number; expression: string; shorthand: boolean }
+/** `written` marks a reference that the code assigns to rather than reads. */
+export interface LocationReference { start: number; end: number; line: number; column: number; expression: string; shorthand: boolean; written: boolean }
 
 /** Every module-location reference in source order. Advisory syntax analysis only; neither imports nor application code are executed. */
 /** `classHeritage` also visits `extends` expressions; relocation needs every reference, while the advisory warnings keep their established scope. */
@@ -26,8 +48,8 @@ export function locationReferences(code: string, file: string, analysis?: () => 
   const source = analysis?.() ?? parseSource(code, file);
   const { scopes, bindings } = lexicalScopes(source, classHeritage);
   const found: LocationReference[] = [];
-  function visit(node: Node, parent?: Node) {
-    const scope = scopes.get(node);
+  function visit(node: Node, ancestors: Node[]) {
+    const scope = scopes.get(node), parent = ancestors.at(-1);
     if (!scope) return;
     let expression: string | undefined;
     const access = member(node);
@@ -39,11 +61,13 @@ export function locationReferences(code: string, file: string, analysis?: () => 
     }
     if (expression) {
       const point = node.loc!.start;
-      found.push({ start: node.start!, end: node.end!, line: point.line, column: point.column + 1, expression, shorthand: is(parent, "ObjectProperty") && parent.shorthand && parent.value === node });
+      found.push({ start: node.start!, end: node.end!, line: point.line, column: point.column + 1, expression, shorthand: is(parent, "ObjectProperty") && parent.shorthand && parent.value === node, written: written(node, ancestors) });
     }
-    for (const child of children(node)) visit(child, node);
+    ancestors.push(node);
+    for (const child of children(node)) visit(child, ancestors);
+    ancestors.pop();
   }
-  visit(source);
+  visit(source, []);
   return found;
 }
 
@@ -90,10 +114,10 @@ export function resolveReferences(code: string, file: string, kept: (specifier: 
     forEachChild(node, imports);
   })(source);
   /** Identifiers that an assignment or loop target writes, through any destructuring pattern. */
-  const targets = (target: Node | null | undefined): string[] => is(target, "Identifier") ? [target.name]
+  const targets = (node: Node | null | undefined): string[] => { const target = unwrap(node); return is(target, "Identifier") ? [target.name]
     : is(target, "ArrayPattern") ? target.elements.flatMap((element) => targets(element))
     : is(target, "ObjectPattern") ? target.properties.flatMap((property) => targets(is(property, "ObjectProperty") ? property.value : property.argument))
-    : is(target, "AssignmentPattern") ? targets(target.left) : is(target, "RestElement") ? targets(target.argument) : [];
+    : is(target, "AssignmentPattern") ? targets(target.left) : is(target, "RestElement") ? targets(target.argument) : []; };
   /** `import.meta.require`: Bun's module-relative resolver, and what its bundler assigns to `__require` for the bun target. */
   const metaRequire = (node: Node | null | undefined) => { const access = node ? member(node) : undefined; return access?.name === "require" && is(access.base, "MetaProperty") && access.base.meta.name === "import" && access.base.property.name === "meta"; };
   (function collect(node: Node) {
@@ -118,22 +142,27 @@ export function resolveReferences(code: string, file: string, kept: (specifier: 
   })(source);
   const found: ResolveReference[] = [];
   /** The call's result is what a `require(...)`, `import.meta.require(...)` or `import(...)` loads. */
-  const loads = (node: Node, parent?: Node) => is(parent, "ImportExpression") ? parent.source === node
-    : (is(parent, "CallExpression") || is(parent, "OptionalCallExpression")) && parent.arguments[0] === node && (is(parent.callee, "Import") || (is(parent.callee, "Identifier") ? /^_*require$/.test(parent.callee.name) || marked(created, parent, parent.callee.name) : member(parent.callee)?.name === "require"));
-  function visit(node: Node, parent?: Node) {
+  const loads = (node: Node, ancestors: Node[]) => {
+    const { parent } = effectiveParent(node, ancestors);
+    return is(parent, "ImportExpression") ? unwrap(parent.source) === node
+      : (is(parent, "CallExpression") || is(parent, "OptionalCallExpression")) && unwrap(parent.arguments[0]) === node && (is(parent.callee, "Import") || (is(parent.callee, "Identifier") ? /^_*require$/.test(parent.callee.name) || marked(created, parent, parent.callee.name) : member(parent.callee)?.name === "require"));
+  };
+  function visit(node: Node, ancestors: Node[]) {
     if (is(node, "CallExpression") || is(node, "OptionalCallExpression")) {
       const access = member(node.callee), specifier = stringValue(node.arguments[0]);
       if (access?.name === "resolve" && (is(access.base, "Identifier") || metaRequire(access.base)) && specifier !== undefined && specifier.length <= 512 && /^(?:@[a-zA-Z0-9_.-]+\/)?[a-zA-Z0-9_.-]+(?:\/[^\x00-\x1f\\]*)?$/.test(specifier) && !specifier.startsWith(".") && !kept(specifier)) {
         if (!is(access.base, "Identifier") || (binding(node, access.base.name) ? marked(created, node, access.base.name) : access.base.name === "require")) {
           const point = node.loc!.start;
           const local = !is(access.base, "Identifier") || !binding(node, access.base.name) || (marked(metaAliases, node, access.base.name) && !marked(reassigned, node, access.base.name));
-          found.push({ start: node.start!, end: node.end!, line: point.line, column: point.column + 1, specifier, local, argumentCount: node.arguments.length, loaded: loads(node, parent) });
+          found.push({ start: node.start!, end: node.end!, line: point.line, column: point.column + 1, specifier, local, argumentCount: node.arguments.length, loaded: loads(node, ancestors) });
         }
       }
     }
-    for (const child of children(node)) visit(child, node);
+    ancestors.push(node);
+    for (const child of children(node)) visit(child, ancestors);
+    ancestors.pop();
   }
-  visit(source);
+  visit(source, []);
   return found;
 }
 

@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { guardedBuild } from "../packages/bunko/bundle-worker.ts";
-import { resolveReferences } from "../packages/bunko/location-diagnostics.ts";
+import { locationReferences, resolveReferences } from "../packages/bunko/location-diagnostics.ts";
 import { build as rawBuild } from "../packages/bunko/build.ts";
 import { loadProject } from "../packages/bunko/config.ts";
 import { shipPackageFiles } from "../packages/bunko/toolchain.ts";
@@ -148,13 +148,15 @@ test("a resolve whose result is loaded is marked, so relocation leaves it a runt
   // Bun rejects these loads itself today; a literal would turn them into build-time imports of an image path.
   const code = 'require(require.resolve("a")); import(require.resolve("b")); import.meta.require(require.resolve("c")); __require(require.resolve("d")); path.dirname(require.resolve("e"));\n';
   expect(resolveReferences(code, "x.js", () => false).map(({ specifier, loaded }) => [specifier, loaded])).toEqual([["a", true], ["b", true], ["c", true], ["d", true], ["e", false]]);
+  // Parentheses and TypeScript wrappers are transparent.
+  expect(resolveReferences('require((require.resolve("p"))); require(require.resolve("q") as string); require(require.resolve("r")!);\n', "x.ts", () => false).map(({ specifier, loaded }) => [specifier, loaded])).toEqual([["p", true], ["q", true], ["r", true]]);
   // A resolver alias loads too, whatever its name.
   expect(resolveReferences('const load = import.meta.require; load(require.resolve("f")); const other = (x) => x; other(require.resolve("g"));\n', "x.js", () => false).map(({ specifier, loaded }) => [specifier, loaded])).toEqual([["f", true], ["g", false]]);
 });
 
 test("aliases written through patterns or loops are not treated as starting at the calling module", () => {
   const prefix = "const elsewhere = require(\"node:module\").createRequire(\"/x.js\");\n";
-  for (const write of ["[req] = [elsewhere];", "({ req } = { req: elsewhere });", "for (req of [elsewhere]) {}", "for (req in {}) {}", "[...req] = [];", "({ a: req = elsewhere } = {});"]) {
+  for (const write of ["[req] = [elsewhere];", "({ req } = { req: elsewhere });", "for (req of [elsewhere]) {}", "for (req in {}) {}", "[...req] = [];", "({ a: req = elsewhere } = {});", "(req) = elsewhere;", "[(req)] = [elsewhere];"]) {
     const code = `${prefix}let req = import.meta.require;\n${write}\nreq.resolve("probe");\n`;
     expect(resolveReferences(code, "x.js", () => false).map((call) => call.local)).toEqual([false]);
   }
@@ -164,6 +166,18 @@ test("aliases written through patterns or loops are not treated as starting at t
     expect(resolveReferences(code, "x.js", () => false).map((call) => call.local)).toEqual([false]);
   }
   expect(resolveReferences(`let req = import.meta.require;\nreq.resolve("probe");\n`, "x.js", () => false).map((call) => call.local)).toEqual([true]);
+});
+
+test("location references report writes, and relocating a package that writes one fails", async () => {
+  expect(locationReferences('import.meta.url = "x"; (__dirname) = "y"; ({ __filename } = {}); __dirname++; read(__dirname, import.meta.dir);\n', "x.js", undefined, true).map(({ expression, written }) => [expression, written])).toEqual([
+    ["import.meta.url", true], ["__dirname", true], ["__filename", true], ["__dirname", true], ["__dirname", false], ["import.meta.dir", false]]);
+  const root = await fixture();
+  await writeFile(join(root, "package.json"), '{"type":"module"}');
+  await writeFile(join(root, "main.ts"), 'import probe from "probe"; console.log(probe);\n');
+  await isolated(root, "probe", "1.0.0", { "lib/index.js": "export let where = import.meta.dir;\nimport.meta.dir = '/elsewhere';\n" }, "module");
+  const result = await guardedBuild({ root, contextRoot: root, entrypoint: "main.ts", outdir: join(root, "out"), external: [], minify: false, sourcemap: "none", define: {}, packageFiles: ["probe"], packageFilesRoot: "/app/.bunko-packages" });
+  expect(result.success).toBe(false);
+  expect(result.logs.map((entry) => String(entry.message)).join("\n")).toContain('build.packageFiles cannot relocate node_modules/.bun/probe@1.0.0/node_modules/probe/lib/index.js:2:1: the package writes import.meta.dir');
 });
 
 async function dataFixture(root: string, packageFiles?: Record<string, unknown>) {

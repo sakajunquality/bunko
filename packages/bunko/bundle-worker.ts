@@ -100,6 +100,8 @@ export async function guardedBuild(options: WorkerOptions) {
           // Relocation replaces whole expressions with string literals, after validation has read the original source.
           const edits: { start: number; end: number; text: string }[] = [];
           if (image) for (const reference of locationReferences(code, file, analysis, true)) {
+            // A literal cannot take an assignment, and later reads would lose the assigned value.
+            if (reference.written) throw new Error(`build.packageFiles cannot relocate ${file}:${reference.line}:${reference.column}: the package writes ${reference.expression}`);
             const value = reference.expression.endsWith("url") ? pathToFileURL(image).href : /dir(?:name)?$/.test(reference.expression) ? posix.dirname(image) : image;
             edits.push({ start: reference.start, end: reference.end, text: `${reference.shorthand ? `${reference.expression}: ` : ""}${JSON.stringify(value)}` });
           }
