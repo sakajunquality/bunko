@@ -1,0 +1,32 @@
+name: Feature request
+description: Propose a new capability or a change to existing behavior
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check the [roadmap](https://github.com/sakajunquality/bunko/blob/main/docs/ROADMAP.md) first: it lists what is out of scope, such as Dockerfile execution and arbitrary `RUN` steps.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What you are trying to build or deploy, and where bunko gets in the way today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: The behavior you would like. A sketch of the flag or `package.json.bunko` setting helps.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives and workarounds
+      description: What you do today instead, and other approaches you considered.
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Related tools, for example how ko or BuildKit handle this, and links to affected projects.
