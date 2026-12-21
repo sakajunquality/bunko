@@ -92,7 +92,8 @@ export function experimentalCompileFlags(build: { trim?: true; aot?: true }, ver
 
 /** Packages that bundled code locates through `require.resolve`, from the package-resolve diagnostics. */
 export function resolvedPackages(locations: LocationDiagnostics): string[] {
-  return [...new Set((locations.resolves?.warnings ?? []).map((warning) => packageRoot(warning.specifier)))].sort();
+  // Only the package name matters here; a diagnostic's subpath may be anything the scanner accepted.
+  return [...new Set((locations.resolves?.warnings ?? []).map((warning) => warning.specifier.split("/").slice(0, warning.specifier.startsWith("@") ? 2 : 1).join("/")))].sort();
 }
 
 /** Directory, under the image workdir, that holds the files `build.packageFiles` relocates. */

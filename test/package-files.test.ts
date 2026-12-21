@@ -5,7 +5,7 @@ import { guardedBuild } from "../packages/bunko/bundle-worker.ts";
 import { locationReferences, resolveReferences } from "../packages/bunko/location-diagnostics.ts";
 import { build as rawBuild } from "../packages/bunko/build.ts";
 import { loadProject } from "../packages/bunko/config.ts";
-import { shipPackageFiles } from "../packages/bunko/toolchain.ts";
+import { shipPackageFiles, resolvedPackages } from "../packages/bunko/toolchain.ts";
 import { BlobStore } from "../packages/oci/blob-store.ts";
 import { baseLayout, inspectTar, project, temporary } from "./helpers.ts";
 import { dependencyFixture } from "./dependency-fixture.ts";
@@ -231,6 +231,11 @@ test("location references report writes, and relocating a package that writes on
   const result = await guardedBuild({ root, contextRoot: root, entrypoint: "main.ts", outdir: join(root, "out"), external: [], minify: false, sourcemap: "none", define: {}, packageFiles: ["probe"], packageFilesRoot: "/app/.bunko-packages" });
   expect(result.success).toBe(false);
   expect(result.logs.map((entry) => String(entry.message)).join("\n")).toContain('build.packageFiles cannot relocate node_modules/.bun/probe@1.0.0/node_modules/probe/lib/index.js:2:1: the package writes import.meta.dir');
+});
+
+test("resolved package names come from the specifier's package root, whatever its subpath", () => {
+  const warning = (specifier: string) => ({ code: "BUNKO_PACKAGE_RESOLVE" as const, file: "x.js", line: 1, column: 1, specifier });
+  expect(resolvedPackages({ total: 0, warnings: [], resolves: { total: 3, warnings: [warning("probe/"), warning("@scope/pkg/./x"), warning("other/a/../b")] } } as never)).toEqual(["@scope/pkg", "other", "probe"]);
 });
 
 async function dataFixture(root: string, packageFiles?: Record<string, unknown>) {
