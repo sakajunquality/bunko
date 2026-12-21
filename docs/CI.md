@@ -12,9 +12,9 @@ steps:
       persist-credentials: false
   - uses: sakajunquality/setup-bunko@c46eb7583bdf5cf5c77895399e421199e3f27b9c # v0.3.0
     with:
-      version: v0.13.0
+      version: v0.14.0
       bun-version: 1.4.5
-  - uses: sakajunquality/bunko/build@41942bf07fb0bca669a6f9a60adfaa6bf0b9954e # v0.13.0
+  - uses: sakajunquality/bunko/build@24e878eeabb86aeb2dfb41cbdabd86df11b32695 # v0.14.0
     env:
       GITHUB_TOKEN: ${{ github.token }}
     id: image
