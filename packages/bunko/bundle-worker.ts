@@ -18,6 +18,8 @@ export interface WorkerOptions {
   allowUnresolved?: string[];
   /** Declared production dependency names of the target, used to resolve flagged dependency packages. */
   dependencies?: string[];
+  /** The image ships the complete production tree (production strategy with a runtime external), so every declared dependency stays resolvable. */
+  dependenciesShipped?: boolean;
   minify: boolean;
   sourcemap: "none" | "external";
   define: Record<string, string>;
@@ -38,8 +40,8 @@ export async function guardedBuild(options: WorkerOptions) {
   }
   const locations: LocationDiagnostics = { total: 0, warnings: [] };
   const resolves = { total: 0, warnings: [] as ResolveWarning[] };
-  // Builtins and runtime externals keep a resolvable location in the image.
-  const externals = new Set(options.external);
+  // Builtins, runtime externals and declared dependencies of a shipped production tree keep a resolvable location in the image.
+  const externals = new Set([...options.external, ...(options.dependenciesShipped ? options.dependencies ?? [] : [])]);
   const kept = (specifier: string) => isBuiltin(specifier) || externals.has(specifier.split("/").slice(0, specifier.startsWith("@") ? 2 : 1).join("/"));
   const warned = new Set<string>(), flagged = new Set<string>();
   const validation = { parsed: 0, reused: 0, bytes: 0 };

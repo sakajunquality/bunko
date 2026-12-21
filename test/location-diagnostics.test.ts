@@ -227,3 +227,14 @@ test("builds report a dependency that locates its own package, replay it from th
   await writeFile(join(f.source, "package.json"), JSON.stringify(manifest));
   expect((await build({ ...options, output: join(root, "external") })).images[0]!.locations!.resolves).toBeUndefined();
 });
+
+test("declared dependencies of a shipped production tree are not reported as unresolvable", async () => {
+  const root = await fixture();
+  await writeFile(join(root, "package.json"), '{"type":"module"}');
+  await writeFile(join(root, "main.cjs"), 'module.exports = [require.resolve("kept"), require.resolve("shipped/package.json"), require.resolve("undeclared")];');
+  const options = { root, contextRoot: root, entrypoint: "main.cjs", external: ["kept"], dependencies: ["kept", "shipped"], minify: false, sourcemap: "none" as const, define: {} };
+  const partial = await guardedBuild({ ...options, outdir: join(root, "out-partial") });
+  expect(partial.locations.resolves!.warnings.map((w) => w.specifier)).toEqual(["shipped/package.json", "undeclared"]);
+  const shipped = await guardedBuild({ ...options, outdir: join(root, "out-shipped"), dependenciesShipped: true });
+  expect(shipped.locations.resolves!.warnings.map((w) => w.specifier)).toEqual(["undeclared"]);
+});
