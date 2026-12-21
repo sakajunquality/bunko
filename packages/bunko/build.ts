@@ -583,7 +583,7 @@ async function prepareBuild(options: BuildOptions, context: BuildContext): Promi
           if (application.locations.total) log(`${locationMessage}\n`);
           for (const warning of application.locations.warnings) log(`${warning.code} ${warning.file}:${warning.line}:${warning.column} (${warning.expression})\n`);
           if (application.locations.total > application.locations.warnings.length) log(`BUNKO_MODULE_LOCATION: ${application.locations.total - application.locations.warnings.length} additional warnings omitted\n`);
-          const hint = locationHint(application.locations.packages);
+          const hint = locationHint(application.locations.packages, project.mode === "compile");
           if (hint) log(`${hint}\n`);
           const resolves = application.locations.resolves;
           if (resolves) {
