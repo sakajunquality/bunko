@@ -104,7 +104,7 @@ def main():
             raise RuntimeError("Published package identity mismatch")
         if metadata.get("scripts") or metadata.get("dependencies") or metadata.get("bin") != {"bunko": "bunko.sh" if launcher else "bunko.js"}:
             raise RuntimeError("Unexpected executable mapping, scripts or runtime dependencies")
-        return cli_hash, launcher_hash
+        return cli_hash, launcher_hash, sorted(names)
 
     hashes = {args.version: verified_package(args.version, args.integrity),
               args.previous: verified_package(args.previous, args.previous_integrity)}
@@ -114,7 +114,7 @@ def main():
     def check_installed(directory, selected):
         installed = directory / "node_modules/@sakajunquality/bunko/bunko.js"
         executable = directory / "node_modules/.bin/bunko"
-        cli_hash, launcher_hash = hashes[selected]
+        cli_hash, launcher_hash, _ = hashes[selected]
         # The executable is what the verified package maps it to, and every installed byte it runs matches that tarball.
         target = installed.with_name("bunko.sh") if launcher_hash else installed
         if executable.resolve() != target.resolve() or hashlib.sha256(installed.read_bytes()).hexdigest() != cli_hash:
@@ -156,7 +156,7 @@ def main():
         selectors[selector] = resolved
     report = dict(status="passed", version=args.version, integrity=args.integrity,
                   previousIntegrity=args.previous_integrity, cliSha256=hashes[args.version][0],
-                  members=sorted(expected), upgradeRollback=sequence, audit=audit,
+                  members=hashes[args.version][2], upgradeRollback=sequence, audit=audit,
                   selectors=selectors, bunx="verified local package; --no-install", bunInstall=args.version)
     destination = root / "verification.json"
     destination.write_text(json.dumps(report, indent=2) + "\n")

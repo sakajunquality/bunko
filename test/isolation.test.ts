@@ -36,6 +36,9 @@ test("an isolated start needs both flags, and an unguarded one is refused only b
   expect(() => assertIsolatedStart(["--config=bunfig.toml", "--no-env-file"], root)).toThrow("before bunko started");
   expect(() => assertIsolatedStart([...isolationFlags], root)).not.toThrow();
   expect(() => assertIsolatedStart([], join(root, "missing"))).not.toThrow();
+  // A directory that can be traversed but not listed still supplies the files Bun opens by name.
+  await chmod(root, 0o111);
+  try { expect(() => assertIsolatedStart([], root)).toThrow(".env.production.local, bunfig.toml"); } finally { await chmod(root, 0o755); }
 });
 
 test("the isolation flags keep a project's preload and .env out of the CLI process", async () => {

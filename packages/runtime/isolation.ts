@@ -1,4 +1,5 @@
-import { readdirSync } from "node:fs";
+import { statSync } from "node:fs";
+import { join } from "node:path";
 
 /**
  * Bun reads `bunfig.toml` (including `preload`) and `.env` files from the working directory before
@@ -19,7 +20,8 @@ const ambient = new Set(["bunfig.toml", ".env", ".env.local", ...["development",
  */
 export function assertIsolatedStart(execArgv: readonly string[] = process.execArgv, directory = process.cwd()): void {
   if (isolationFlags.every((flag) => execArgv.includes(flag))) return;
-  let names: string[];
-  try { names = readdirSync(directory).filter((name) => ambient.has(name)).sort(); } catch { return; }
+  // Each path is probed on its own: Bun opens these by name, so a directory that cannot be listed
+  // can still supply them. A path that cannot be reached at all could not have been loaded either.
+  const names = [...ambient].filter((name) => { try { return statSync(join(directory, name), { throwIfNoEntry: false }) !== undefined; } catch { return false; } }).sort();
   if (names.length) throw new Error(`Bun loaded ${names.join(", ")} from the working directory before bunko started; use the bunko launcher (npm, setup Action or container), or start the CLI as: bun ${isolationFlags.join(" ")} bunko.js`);
 }
