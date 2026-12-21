@@ -3,6 +3,7 @@ import { registryCredentials } from "../oci/credential-sources.ts";
 import { credentialLogin, passwordFromStdin } from "../oci/credential-config.ts";
 import { authCheck } from "./auth-check.ts";
 import { verifyKeylessImage } from "./keyless.ts";
+import { assertIsolatedStart } from "../runtime/isolation.ts";
 import { runInvocation } from "../runtime/invocation.ts";
 import { supportedBunVersion, supportedBunRange } from "./bun-version.ts";
 import { RebaseDecisionError } from "./rebase-decision.ts";
@@ -574,4 +575,7 @@ export async function main(argv: string[]): Promise<number> {
   }
 }
 
-if (import.meta.main) process.exitCode = await runInvocation(() => main(process.argv.slice(2)));
+if (import.meta.main) {
+  try { assertIsolatedStart(); process.exitCode = await runInvocation(() => main(process.argv.slice(2))); }
+  catch (error) { process.stderr.write(`bunko: ${error instanceof Error ? error.message : String(error)}\n`); process.exitCode = 1; }
+}

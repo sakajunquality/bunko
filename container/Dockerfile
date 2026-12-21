@@ -20,7 +20,7 @@ LABEL org.opencontainers.image.source="https://github.com/sakajunquality/bunko" 
 COPY dist/release/bunko.js dist/release/SHA256SUMS dist/release/LICENSE dist/release/THIRD_PARTY_NOTICES.md /opt/bunko/
 RUN cd /opt/bunko && sha256sum --check SHA256SUMS \
  && test "$(bun bunko.js version)" = "$BUNKO_VERSION" \
- && printf '#!/bin/sh\nexec /usr/local/bin/bun /opt/bunko/bunko.js "$@"\n' > /usr/local/bin/bunko \
+ && printf '#!/bin/sh\nexec /usr/local/bin/bun --no-env-file --config=/dev/null /opt/bunko/bunko.js "$@"\n' > /usr/local/bin/bunko \
  && chmod 0555 /usr/local/bin/bunko \
  && chmod -R a-w /opt/bunko
 ENV HOME=/home/bunko XDG_CACHE_HOME=/home/bunko/.cache BUN_RUNTIME_TRANSPILER_CACHE_PATH=0

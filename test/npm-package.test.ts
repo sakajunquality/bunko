@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assetNames, checksum } from "../scripts/distribution.ts";
-import { npmPackageFiles, prepareNpmPackage } from "../scripts/npm-package.ts";
+import { npmLauncher, npmPackageFiles, prepareNpmPackage } from "../scripts/npm-package.ts";
 
 async function fixture(root: string, version = "0.1.0-rc.5") {
   const source = join(root, "release"); await mkdir(source);
@@ -22,7 +22,7 @@ test("npm package preserves release bytes, excludes unrelated files and declares
     expect((await readdir(output)).sort()).toEqual([...npmPackageFiles].sort());
     for (const name of [...assetNames, "SHA256SUMS", "PROVENANCE.jsonl"]) expect(await readFile(join(output, name))).toEqual(await readFile(join(source, name)));
     const metadata = await Bun.file(join(output, "package.json")).json();
-    expect(metadata.bin).toEqual({ bunko: "bunko.js" }); expect(metadata.publishConfig.tag).toBe("next");
+    expect(metadata.bin).toEqual({ bunko: "bunko.sh" }); expect(await readFile(join(output, "bunko.sh"), "utf8")).toBe(npmLauncher); expect(metadata.publishConfig.tag).toBe("next");
     expect(metadata.scripts).toBeUndefined(); expect(metadata.dependencies).toBeUndefined();
     await expect(prepareNpmPackage(source, output, "0.1.0-rc.5")).rejects.toThrow();
     expect(await Bun.file(join(output, "package.json")).exists()).toBe(true);

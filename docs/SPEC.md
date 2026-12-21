@@ -110,6 +110,8 @@ Source identity includes file contents, normalized modes, relative paths, and di
 
 Excluded paths include `.git`, `.cursor`, node_modules, `.bunko-build`, `.bunko-output`, `.bunko-cache`, `.docker`, `.aws`, `.config`, `.env*`, `.npmrc`, `.yarnrc.yml`, `.DS_Store`, and explicit output/report/cache destinations. Under `depsSource: "vendored"` node_modules is captured instead; see [Vendored dependency source](#vendored-dependency-source).
 
+The CLI process itself is started isolated: the npm launcher, the setup Action's executable, the Actions' own scripts and the container entrypoint run Bun with `--no-env-file --config=/dev/null`, because Bun otherwise applies `bunfig.toml` (including `preload`) and `.env` files from the working directory before the CLI runs. A CLI started without both flags fails when the working directory contains `bunfig.toml`, `.env`, `.env.local`, or a `.env.<development|production|test>` file or its `.local` variant.
+
 Bun receives an argv array, an explicit empty configuration, a small child environment, and `--no-env-file --env=disable --reject-unresolved`. Bundles use ESM, target=bun, packages=bundle, and minify=true by default. Output names are retained and the metafile identifies the server entry. HTML/browser output and external sourcemaps are collected from the emitted tree. Sourcemap paths normalize to stable `bunko:///` paths.
 
 Assets accept project-relative files, directories, and globs. Unmatched patterns, case collisions, file/parent-child path conflicts, and overlap with runtime node_modules fail. Layer order is `base → deps → assets → app`; empty layers are omitted and additions live under workdir.
