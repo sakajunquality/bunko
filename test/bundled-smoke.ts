@@ -9,7 +9,7 @@ if (import.meta.main) {
     const bundle = resolve("dist/bunko.js"), script = join(directory, "bunko.js");
     const text = await readFile(bundle, "utf8");
     if (!text.includes("Copyright Eemeli Aro")) throw new Error("Bundled YAML license is missing");
-    if (!text.includes("@babel/parser 7.29.14") || !text.includes("Copyright (C) 2012-2014 by various contributors")) throw new Error("Bundled Babel license is missing");
+    if (!text.includes("@babel/parser 7.29.19") || !text.includes("Copyright (C) 2012-2014 by various contributors")) throw new Error("Bundled Babel license is missing");
     await copyFile(bundle, script);
     const input = '# bundled parser, no external node_modules\nimage: &a existing/image:tag\ncopy: *a\n';
     const child = Bun.spawn([process.execPath, script, "resolve", "-f", "-"], { cwd: directory, stdin: new Blob([input]), stdout: "pipe", stderr: "pipe", env: { PATH: process.env.PATH! } });
