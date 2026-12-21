@@ -8,7 +8,7 @@ import { locationHint, locationPackage, validateLocations, type LocationDiagnost
 import { aotWarningReader, type AotDiagnostics } from "./aot-diagnostics.ts";
 import { workerCode } from "./worker-code.ts";
 import { packageLicense } from "./inventory.ts";
-import { copyFile, chmod, lstat, mkdir, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { copyFile, chmod, lstat, mkdir, open, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import { isBuiltin } from "node:module";
 import { canonicalJSON, object } from "../oci/digest.ts";
@@ -105,6 +105,7 @@ export async function shipPackageFiles(packageFiles: Record<string, string[]>, r
   const destination = join(outdir, PACKAGE_FILES_DIRECTORY);
   if (await lstat(destination).then(() => true, () => false)) throw new Error(`Bun output already contains ${PACKAGE_FILES_DIRECTORY}, which build.packageFiles reserves`);
   let count = 0;
+  let packageDirectory = "";
   const copy = async (from: string, to: string, name: string, path: string): Promise<void> => {
     const info = await lstat(from);
     if (info.isSymbolicLink()) throw new Error(`build.packageFiles path ${JSON.stringify(path)} in ${JSON.stringify(name)} contains a symbolic link`);
@@ -113,6 +114,10 @@ export async function shipPackageFiles(packageFiles: Record<string, string[]>, r
       for (const entry of (await readdir(from)).sort()) await copy(join(from, entry), join(to, entry), name, path);
     } else if (info.isFile()) {
       if (++count > packageFileLimit) throw new Error(`build.packageFiles selects more than ${packageFileLimit} files`);
+      // Native code would bypass the architecture, ELF and libc checks that dependency layers apply.
+      const head = Buffer.alloc(4), handle = await open(from, "r");
+      try { await handle.read(head, 0, 4, 0); } finally { await handle.close(); }
+      if (from.endsWith(".node") || head.equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46]))) throw new Error(`build.packageFiles path ${JSON.stringify(path)} in ${JSON.stringify(name)} contains a native binary (${relative(packageDirectory, from)}); native code must stay in node_modules through bundle mode and bunko.external`);
       await mkdir(dirname(to), { recursive: true });
       await copyFile(from, to);
       await chmod(to, info.mode & 0o111 ? 0o755 : 0o644);
@@ -122,6 +127,7 @@ export async function shipPackageFiles(packageFiles: Record<string, string[]>, r
     const directory = directories[name];
     if (directory === undefined) throw new Error(`build.packageFiles lists ${JSON.stringify(name)}, which the bundle does not load`);
     if (typeof directory !== "string" || isAbsolute(directory) || directory.split("/").includes("..") || !directory.split("/").includes("node_modules")) throw new Error("Invalid relocated package directory");
+    packageDirectory = join(contextRoot, directory);
     for (const path of paths) {
       const from = join(contextRoot, directory, path);
       if (!await lstat(from).then(() => true, () => false)) throw new Error(`build.packageFiles path ${JSON.stringify(path)} does not exist in ${JSON.stringify(name)}`);

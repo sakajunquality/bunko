@@ -102,6 +102,8 @@ export function resolveReferences(code: string, file: string, kept: (specifier: 
   type Bindings = Map<Scope, Set<string>>;
   const factories: Bindings = new Map(), modules: Bindings = new Map(), created: Bindings = new Map(), metaAliases: Bindings = new Map(), reassigned: Bindings = new Map();
   const declarations = new Map<Scope, Map<string, number>>(), requireAliases: Bindings = new Map();
+  /** The module's own CommonJS require was replaced somewhere, so it may no longer resolve from this module. */
+  let requireWritten = false;
   const mark = (set: Bindings, node: Node, name: string) => { const scope = binding(node, name); if (scope) (set.get(scope) ?? set.set(scope, new Set()).get(scope)!).add(name); };
   const marked = (set: Bindings, node: Node, name: string) => { const scope = binding(node, name); return scope !== undefined && set.get(scope)?.has(name) === true; };
   /** `require("node:module")` through the module's own, unshadowed require. */
@@ -129,7 +131,7 @@ export function resolveReferences(code: string, file: string, kept: (specifier: 
     // `const load = require` loads modules like require itself.
     if (is(node, "VariableDeclarator") && is(node.id, "Identifier")) { const init = unwrap(node.init); if (is(init, "Identifier") && init.name === "require" && !binding(node, "require")) mark(requireAliases, node, node.id.name); }
     // An alias that is assigned again may hold any resolver, so it no longer counts as starting at this module.
-    if (is(node, "AssignmentExpression")) for (const name of targets(node.left)) mark(reassigned, node, name);
+    if (is(node, "AssignmentExpression")) for (const name of targets(node.left)) { mark(reassigned, node, name); if (name === "require" && !binding(node, name)) requireWritten = true; }
     if (is(node, "UpdateExpression") && is(node.argument, "Identifier")) mark(reassigned, node, node.argument.name);
     if ((is(node, "ForOfStatement") || is(node, "ForInStatement")) && !is(node.left, "VariableDeclaration")) for (const name of targets(node.left)) mark(reassigned, node, name);
     // A function-scoped binding can be declared more than once, and every further declaration may write it.
@@ -162,7 +164,7 @@ export function resolveReferences(code: string, file: string, kept: (specifier: 
       if (access?.name === "resolve" && (is(base, "Identifier") || metaRequire(base)) && specifier !== undefined && specifier.length <= 512 && /^(?:@[a-zA-Z0-9_.-]+\/)?[a-zA-Z0-9_.-]+(?:\/[^\x00-\x1f\\]*)?$/.test(specifier) && !specifier.startsWith(".") && !kept(specifier)) {
         if (!is(base, "Identifier") || (binding(node, base.name) ? marked(created, node, base.name) || marked(requireAliases, node, base.name) : base.name === "require")) {
           const point = node.loc!.start;
-          const local = !is(base, "Identifier") || !binding(node, base.name) || ((marked(metaAliases, node, base.name) || marked(requireAliases, node, base.name)) && !marked(reassigned, node, base.name));
+          const local = !is(base, "Identifier") ? true : !binding(node, base.name) ? !requireWritten : (marked(metaAliases, node, base.name) || marked(requireAliases, node, base.name)) && !marked(reassigned, node, base.name);
           found.push({ start: node.start!, end: node.end!, line: point.line, column: point.column + 1, specifier, local, argumentCount: node.arguments.length, loaded: loads(node, ancestors) });
         }
       }

@@ -174,6 +174,8 @@ test("resolver aliases of require and wrapped resolvers are recognized", () => {
   const code = 'const req = require; req.resolve("a"); (require).resolve("b"); const meta = (import.meta.require); meta.resolve("c"); (require.resolve)("d");\n';
   expect(resolveReferences(code, "x.js", () => false).map(({ specifier, local }) => [specifier, local])).toEqual([["a", true], ["b", true], ["c", true], ["d", true]]);
   expect(resolveReferences('let req = require; req = other; req.resolve("e");\n', "x.js", () => false).map(({ local }) => local)).toEqual([false]);
+  // A CommonJS module may replace its own require.
+  expect(resolveReferences('require = require("node:module").createRequire("/elsewhere/index.js");\nrequire.resolve("f");\n', "x.js", () => false).map(({ local }) => local)).toEqual([false]);
 });
 
 test("location references see through wrapped import.meta and skip private names", () => {
@@ -279,6 +281,13 @@ test("shipped package files are copied as regular files and directories only", a
   await expect(shipPackageFiles({ probe: ["alias/deep/a.txt"] }, { probe: directory }, root, join(root, "through-link"))).rejects.toThrow('build.packageFiles path "alias/deep/a.txt" in "probe" contains a symbolic link');
   await symlink("a.txt", join(root, directory, "data/deep/link.txt"));
   await expect(shipPackageFiles({ probe: ["data"] }, { probe: directory }, root, join(root, "linked"))).rejects.toThrow('build.packageFiles path "data" in "probe" contains a symbolic link');
+  // Native binaries skip the architecture and libc checks of dependency layers, so they are refused.
+  await writeFile(join(root, directory, "data/deep/addon.node"), "anything");
+  await expect(shipPackageFiles({ probe: ["data"] }, { probe: directory }, root, join(root, "native"))).rejects.toThrow('build.packageFiles path "data" in "probe" contains a native binary (data/deep/addon.node)');
+  await rm(join(root, directory, "data/deep/addon.node"));
+  await writeFile(join(root, directory, "data/deep/libx.so.1"), Buffer.from([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1]));
+  await expect(shipPackageFiles({ probe: ["data"] }, { probe: directory }, root, join(root, "elf"))).rejects.toThrow('contains a native binary (data/deep/libx.so.1)');
+  await rm(join(root, directory, "data/deep/libx.so.1"));
   for (const recorded of [{ probe: "/abs/node_modules/probe" }, { probe: "node_modules/../../x" }, { probe: "src/probe" }, { probe: 1 }]) await expect(shipPackageFiles({ probe: ["data"] }, recorded, root, join(root, "invalid"))).rejects.toThrow("Invalid relocated package directory");
 });
 
