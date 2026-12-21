@@ -48,6 +48,9 @@ test("flagged dependency packages are derived from the final node_modules segmen
   expect(locationHint(packages, true)).toContain('List "@google-cloud/spanner", "@grpc/grpc-js", "google-gax", "orphan" in build.packageFiles with the paths inside each package that they read');
   // Packages located through require.resolve must be listed too; the build stops before their diagnostics are logged.
   expect(locationHint(packages.slice(0, 1), true, ["@google-cloud/spanner-api", "google-gax"])).toContain('List "@google-cloud/spanner", "@google-cloud/spanner-api", "google-gax" in build.packageFiles with the paths inside each package that they read');
+  // A compile build whose only problem is a resolve call still names what to list.
+  expect(locationHint(undefined, true, ["probe"])).toBe('"probe" is located through require.resolve, and a compiled executable has no node_modules to keep it in (compile mode rejects bunko.external). List "probe" in build.packageFiles with the paths inside the package that it reads, so bunko ships those files and points the code at them, or build this application in bundle or source mode');
+  expect(locationHint([], false, ["probe"])).toBeUndefined();
   expect(locationHint(packages.slice(0, 1), false, ["google-gax"])).toBe('Add "@google-cloud/spanner" to bunko.external so it stays in node_modules with its module-relative files');
   expect(locationHint(packages, true)).toStartWith('"@google-cloud/spanner", "orphan" read files relative to their own location (@grpc/grpc-js, google-gax reached through @google-cloud/spanner), and a compiled executable');
   expect(locationHint(packages, true)).not.toContain("Add "); expect(locationHint([], true)).toBeUndefined();

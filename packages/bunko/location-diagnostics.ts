@@ -58,7 +58,8 @@ const moduleBuiltin = (node: Node | null | undefined) => ["module", "node:module
 
 /** A literal resolve call with its source range, which `build.packageFiles` replaces with the relocated path. */
 /** `local` marks a resolver that starts from the calling module (its own `require` or `import.meta.require`), unlike one made by `createRequire`; `argumentCount` exposes an options argument that changes the lookup. */
-export interface ResolveReference { start: number; end: number; line: number; column: number; specifier: string; local: boolean; argumentCount: number }
+/** `loaded` marks a call whose result is passed straight to `require` or `import()`. */
+export interface ResolveReference { start: number; end: number; line: number; column: number; specifier: string; local: boolean; argumentCount: number; loaded: boolean }
 
 /** Literal `require.resolve("<package>")` calls for bare specifiers, through the module's own `require`, one made by node:module's `createRequire`, or Bun's `import.meta.require` (which the bundler's `__require` helper aliases); `kept` names specifiers that still resolve at run time (builtins and runtime externals). Advisory syntax analysis only. */
 export function resolveReferences(code: string, file: string, kept: (specifier: string) => boolean, analysis?: () => SourceFile): ResolveReference[] {
@@ -87,13 +88,19 @@ export function resolveReferences(code: string, file: string, kept: (specifier: 
     }
     forEachChild(node, imports);
   })(source);
+  /** Identifiers that an assignment or loop target writes, through any destructuring pattern. */
+  const targets = (target: Node | null | undefined): string[] => is(target, "Identifier") ? [target.name]
+    : is(target, "ArrayPattern") ? target.elements.flatMap((element) => targets(element))
+    : is(target, "ObjectPattern") ? target.properties.flatMap((property) => targets(is(property, "ObjectProperty") ? property.value : property.argument))
+    : is(target, "AssignmentPattern") ? targets(target.left) : is(target, "RestElement") ? targets(target.argument) : [];
   /** `import.meta.require`: Bun's module-relative resolver, and what its bundler assigns to `__require` for the bun target. */
   const metaRequire = (node: Node | null | undefined) => { const access = node ? member(node) : undefined; return access?.name === "require" && is(access.base, "MetaProperty") && access.base.meta.name === "import" && access.base.property.name === "meta"; };
   (function collect(node: Node) {
     if (is(node, "VariableDeclarator") && is(node.id, "Identifier") && metaRequire(node.init)) { mark(created, node, node.id.name); mark(metaAliases, node, node.id.name); }
     // An alias that is assigned again may hold any resolver, so it no longer counts as starting at this module.
-    if (is(node, "AssignmentExpression") && is(node.left, "Identifier")) mark(reassigned, node, node.left.name);
+    if (is(node, "AssignmentExpression")) for (const name of targets(node.left)) mark(reassigned, node, name);
     if (is(node, "UpdateExpression") && is(node.argument, "Identifier")) mark(reassigned, node, node.argument.name);
+    if ((is(node, "ForOfStatement") || is(node, "ForInStatement")) && !is(node.left, "VariableDeclaration")) for (const name of targets(node.left)) mark(reassigned, node, name);
     if (is(node, "VariableDeclarator") && is(node.id, "Identifier") && is(node.init, "CallExpression")) {
       const callee = node.init.callee, access = member(callee);
       if (is(callee, "Identifier") ? marked(factories, node.init, callee.name) : access?.name === "createRequire" && (is(access.base, "Identifier") ? marked(modules, node.init, access.base.name) : requiresModule(access.base))) mark(created, node, node.id.name);
@@ -101,18 +108,21 @@ export function resolveReferences(code: string, file: string, kept: (specifier: 
     forEachChild(node, collect);
   })(source);
   const found: ResolveReference[] = [];
-  function visit(node: Node) {
+  /** The call's result is what a `require(...)`, `import.meta.require(...)` or `import(...)` loads. */
+  const loads = (node: Node, parent?: Node) => is(parent, "ImportExpression") ? parent.source === node
+    : (is(parent, "CallExpression") || is(parent, "OptionalCallExpression")) && parent.arguments[0] === node && (is(parent.callee, "Import") || (is(parent.callee, "Identifier") ? /^_*require$/.test(parent.callee.name) : member(parent.callee)?.name === "require"));
+  function visit(node: Node, parent?: Node) {
     if (is(node, "CallExpression") || is(node, "OptionalCallExpression")) {
       const access = member(node.callee), specifier = stringValue(node.arguments[0]);
       if (access?.name === "resolve" && (is(access.base, "Identifier") || metaRequire(access.base)) && specifier !== undefined && specifier.length <= 512 && /^(?:@[a-zA-Z0-9_.-]+\/)?[a-zA-Z0-9_.-]+(?:\/[^\x00-\x1f\\]*)?$/.test(specifier) && !specifier.startsWith(".") && !kept(specifier)) {
         if (!is(access.base, "Identifier") || (binding(node, access.base.name) ? marked(created, node, access.base.name) : access.base.name === "require")) {
           const point = node.loc!.start;
           const local = !is(access.base, "Identifier") || !binding(node, access.base.name) || (marked(metaAliases, node, access.base.name) && !marked(reassigned, node, access.base.name));
-          found.push({ start: node.start!, end: node.end!, line: point.line, column: point.column + 1, specifier, local, argumentCount: node.arguments.length });
+          found.push({ start: node.start!, end: node.end!, line: point.line, column: point.column + 1, specifier, local, argumentCount: node.arguments.length, loaded: loads(node, parent) });
         }
       }
     }
-    forEachChild(node, visit);
+    for (const child of children(node)) visit(child, node);
   }
   visit(source);
   return found;
@@ -156,7 +166,12 @@ export function locationPackages(flagged: Iterable<string>, declared: Iterable<s
 /** Compile mode has no node_modules to keep a package in, so its advice names what works there instead of bunko.external. */
 /** `resolved` names packages that bundled code locates through `require.resolve`; compile-mode advice lists them for build.packageFiles as well. */
 export function locationHint(packages: LocationPackage[] | undefined, compile = false, resolved: string[] = []): string | undefined {
-  if (!packages?.length) return undefined;
+  const listing = (owners: string[]) => `List ${owners.map((name) => JSON.stringify(name)).join(", ")} in build.packageFiles with the paths inside ${owners.length === 1 ? "the package that it reads" : "each package that they read"}, so bunko ships those files and points the code at them, or build this application in bundle or source mode`;
+  if (!packages?.length) {
+    if (!compile || !resolved.length) return undefined;
+    const owners = [...new Set(resolved)].sort(), one = owners.length === 1;
+    return `${owners.map((name) => JSON.stringify(name)).join(", ")} ${one ? "is" : "are"} located through require.resolve, and a compiled executable has no node_modules to keep ${one ? "it" : "them"} in (compile mode rejects bunko.external). ${listing(owners)}`;
+  }
   const externals = new Set<string>(), reached = new Map<string, string[]>(), unknown: string[] = [];
   for (const item of packages) {
     if (item.declared) externals.add(item.name);
@@ -168,8 +183,8 @@ export function locationHint(packages: LocationPackage[] | undefined, compile = 
   const through = reached.size ? ` (${[...reached].map(([via, names]) => `${names.join(", ")} reached through ${via}`).join("; ")})` : "";
   if (compile) {
     // build.packageFiles relocates the packages that read their own files, not the declared dependencies that load them.
-    const owners = [...new Set([...packages.map((item) => item.name), ...resolved])].sort(), many = externals.size + unknown.length !== 1, several = owners.length !== 1;
-    return `${quoted(new Set([...externals, ...unknown]))} ${many ? "read" : "reads"} files relative to ${many ? "their" : "its"} own location${through}, and a compiled executable has no node_modules to keep ${many ? "them" : "it"} in (compile mode rejects bunko.external). List ${quoted(owners)} in build.packageFiles with the paths inside ${several ? "each package that they read" : "the package that it reads"}, so bunko ships those files and points the code at them, or build this application in bundle or source mode`;
+    const owners = [...new Set([...packages.map((item) => item.name), ...resolved])].sort(), many = externals.size + unknown.length !== 1;
+    return `${quoted(new Set([...externals, ...unknown]))} ${many ? "read" : "reads"} files relative to ${many ? "their" : "its"} own location${through}, and a compiled executable has no node_modules to keep ${many ? "them" : "it"} in (compile mode rejects bunko.external). ${listing(owners)}`;
   }
   if (externals.size) parts.push(`Add ${quoted(externals)} to bunko.external so ${externals.size === 1 ? "it stays" : "they stay"} in node_modules with ${externals.size === 1 ? "its" : "their"} module-relative files${through}`);
   if (unknown.length) parts.push(`${quoted(unknown)} ${unknown.length === 1 ? "is" : "are"} flagged inside node_modules without a declared dependency path; externalize the declared dependency that loads ${unknown.length === 1 ? "it" : "them"}`);

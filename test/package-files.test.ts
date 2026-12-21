@@ -128,6 +128,37 @@ module.exports = [Child.dir, require.resolve("probe/package.json"), req.resolve(
   expect(result.locations.resolves).toEqual({ total: 1, warnings: [{ code: "BUNKO_PACKAGE_RESOLVE", file: "node_modules/.bun/probe@1.0.0/node_modules/probe/lib/index.js", line: 6, column: 69, specifier: "probe/package.json" }] });
 });
 
+test("relocated resolves use CommonJS conditions", async () => {
+  const root = await fixture();
+  await writeFile(join(root, "package.json"), '{"type":"module"}');
+  await writeFile(join(root, "main.ts"), 'import probe from "probe"; console.log(probe);\n');
+  await isolated(root, "dual", "1.0.0", { "cjs/index.js": "module.exports = 1;\n", "esm/index.js": "export default 1;\n" });
+  const dual = join(root, "node_modules/.bun/dual@1.0.0/node_modules/dual/package.json");
+  await writeFile(dual, JSON.stringify({ name: "dual", version: "1.0.0", exports: { ".": { import: "./esm/index.js", require: "./cjs/index.js" }, "./package.json": "./package.json" } }));
+  await isolated(root, "probe", "1.0.0", { "lib/index.js": 'module.exports = require.resolve("dual");\n' });
+  await symlink("../../dual@1.0.0/node_modules/dual", join(root, "node_modules/.bun/probe@1.0.0/node_modules/dual"));
+  const result = await guardedBuild({ root, contextRoot: root, entrypoint: "main.ts", outdir: join(root, "out"), external: [], minify: false, sourcemap: "none", define: {}, packageFiles: ["dual", "probe"], packageFilesRoot: "/app/.bunko-packages" });
+  expect(result.logs.map((entry) => String(entry.message))).toEqual([]);
+  const output = await readFile(join(root, "out/main.js"), "utf8");
+  // require.resolve picks the require condition, as the call would at run time.
+  expect(output).toContain('"/app/.bunko-packages/dual/cjs/index.js"');
+});
+
+test("a resolve whose result is loaded is marked, so relocation leaves it a runtime lookup", () => {
+  // Bun rejects these loads itself today; a literal would turn them into build-time imports of an image path.
+  const code = 'require(require.resolve("a")); import(require.resolve("b")); import.meta.require(require.resolve("c")); __require(require.resolve("d")); path.dirname(require.resolve("e"));\n';
+  expect(resolveReferences(code, "x.js", () => false).map(({ specifier, loaded }) => [specifier, loaded])).toEqual([["a", true], ["b", true], ["c", true], ["d", true], ["e", false]]);
+});
+
+test("aliases written through patterns or loops are not treated as starting at the calling module", () => {
+  const prefix = "const elsewhere = require(\"node:module\").createRequire(\"/x.js\");\n";
+  for (const write of ["[req] = [elsewhere];", "({ req } = { req: elsewhere });", "for (req of [elsewhere]) {}", "for (req in {}) {}", "[...req] = [];", "({ a: req = elsewhere } = {});"]) {
+    const code = `${prefix}let req = import.meta.require;\n${write}\nreq.resolve("probe");\n`;
+    expect(resolveReferences(code, "x.js", () => false).map((call) => call.local)).toEqual([false]);
+  }
+  expect(resolveReferences(`let req = import.meta.require;\nreq.resolve("probe");\n`, "x.js", () => false).map((call) => call.local)).toEqual([true]);
+});
+
 async function dataFixture(root: string, packageFiles?: Record<string, unknown>) {
   const f = await dependencyFixture(root, false);
   const installed = join(f.cache, "fixture-msg@1.0.0@@@1");

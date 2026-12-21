@@ -2,7 +2,7 @@ import { rejectBunRuntime } from "./node-syntax.ts";
 import { sourceAnalysis } from "./source-analysis.ts";
 import { moduleLocations, packageResolves, locationReferences, resolveReferences, diagnosticLimit, locationPackage, locationPackageDirectory, locationPackages, type LocationDiagnostics, type ResolveWarning } from "./location-diagnostics.ts";
 import { readFile, realpath } from "node:fs/promises";
-import { isBuiltin } from "node:module";
+import { createRequire, isBuiltin } from "node:module";
 import { dirname, isAbsolute, posix, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { rejectApplicationImports, rejectMacroSyntax } from "./syntax.ts";
@@ -106,9 +106,11 @@ export async function guardedBuild(options: WorkerOptions) {
           const relocatedCalls = new Set<number>();
           // Only a single-argument call through a resolver that starts at this module resolves like the lookup below.
           if (relocated.size) for (const call of resolveReferences(code, file, unrelocatable, analysis)) {
-            if (!call.local || call.argumentCount !== 1 || !relocated.has(call.specifier.split("/").slice(0, call.specifier.startsWith("@") ? 2 : 1).join("/"))) continue;
+            // A loaded result must stay a runtime lookup: a literal would become a build-time import of an image path.
+            if (!call.local || call.argumentCount !== 1 || call.loaded || !relocated.has(call.specifier.split("/").slice(0, call.specifier.startsWith("@") ? 2 : 1).join("/"))) continue;
             let target: string;
-            try { target = await realpath(Bun.resolveSync(call.specifier, dirname(path))); } catch { continue; }
+            // require.resolve applies the CommonJS "require" condition, which Bun.resolveSync does not.
+            try { target = await realpath(createRequire(path).resolve(call.specifier)); } catch { continue; }
             const value = relocate(contained(target).split(sep).join("/"));
             if (value === undefined) continue;
             edits.push({ start: call.start, end: call.end, text: JSON.stringify(value) });
