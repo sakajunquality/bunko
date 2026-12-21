@@ -129,3 +129,14 @@ test("layouts that are not builds of the same image are refused", async () => {
   await expect(mergeLayouts({ inputs: [amd, arm], output: join(f.root, "tampered") })).rejects.toThrow("Blob size mismatch");
   expect(await Bun.file(join(f.root, "tampered/index.json")).exists()).toBe(false);
 });
+
+test("provenance exposes different contents behind one asset context", async () => {
+  const root = await temporary(); roots.push(root);
+  const mapping = { context: "data", from: "config.json", to: "/app/config.json" };
+  const source = await project(join(root, "app"), { bunko: { assetMappings: [mapping] } }), base = await dualBase(join(root, "base"));
+  for (const [name, content] of [["one", "{}"], ["two", '{"other":true}']] as const) { await Bun.write(join(root, name, "config.json"), content); }
+  const one = (platform: string, output: string, data: string, provenance: boolean) => build({ path: source, baseLayout: base, platform, output: join(root, output), assetContexts: { data: join(root, data) }, provenance });
+  await one("linux/amd64", "amd64", "one", true); await one("linux/arm64", "arm64", "two", true); await one("linux/arm64", "arm64-same", "one", true);
+  await expect(mergeLayouts({ inputs: [join(root, "amd64"), join(root, "arm64")], output: join(root, "x") })).rejects.toThrow("records different contents for urn:bunko:asset:data:0");
+  expect((await mergeLayouts({ inputs: [join(root, "amd64"), join(root, "arm64-same")], output: join(root, "merged") })).platforms).toHaveLength(2);
+});

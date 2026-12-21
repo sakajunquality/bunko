@@ -44,7 +44,9 @@ The inputs must be builds of the same image. The merge fails when they disagree 
 - the image name, or the annotations of the image index, which include the base image index;
 - any `org.bunko.*` label other than the per-platform base manifest (`org.bunko.base.digest`, `org.bunko.rebase.metadata`): the source digest, which covers the lockfile and `package.json`, the configuration digest (`org.bunko.config.digest`: the effective `package.json.bunko` settings with every command-line override such as `--define`, without the platform), the bunko version and builder digest, the Bun toolchain, the mode, the packing format, the runtime libc and the base index digest;
 - `org.opencontainers.image.revision` or `org.opencontainers.image.source`;
-- whether a provenance attestation is present.
+- whether a provenance attestation is present, and, when it is, the inputs the statements record under the same name: the lockfile, the runtime CA bundle and asset materials other than per-platform image sources, such as the contents bound through `--asset-context`.
+
+Inputs from outside the source tree are covered only by that last check. Without `--provenance`, two jobs that bind an `--asset-context` name to directories with different contents are not detected, so build with `--provenance` when the build has such inputs.
 
 Every blob is copied through a digest and size check before anything is written or published.
 

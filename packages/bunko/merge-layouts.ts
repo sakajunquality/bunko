@@ -28,6 +28,18 @@ const identityLabel = (key: string) => key.startsWith("org.bunko.") ? !platformL
 const platformName = (value: Platform) => `${value.os}/${value.architecture}${value.variant ? `/${value.variant}` : ""}`;
 
 /**
+ * Inputs a provenance statement records that the platforms of one build share: the lockfile, the runtime CA bundle
+ * and asset materials other than per-platform image sources, such as the contents bound through --asset-context.
+ * Labels do not cover these. A mapping restricted to one platform appears in that platform's statement only.
+ */
+function sharedMaterials(statement: Record<string, unknown>): Map<string, string> {
+  const definition = object(object(statement.predicate ?? {}, "Provenance predicate").buildDefinition ?? {}, "Provenance build definition");
+  const dependencies = Array.isArray(definition.resolvedDependencies) ? definition.resolvedDependencies as unknown[] : [];
+  return new Map(dependencies.map((item) => object(item, "Provenance dependency")).filter((item) => typeof item.uri === "string" && /^urn:bunko:(?:lock$|runtime-ca$|asset:(?!image:))/.test(item.uri))
+    .map((item) => [item.uri as string, Buffer.from(canonicalJSON(item.digest ?? null)).toString()]));
+}
+
+/**
  * Combine layouts that `bunko build --push=false --oci-layout` wrote for different platforms of one build into a
  * single image index. Platform manifests and their referrers keep their digests; the inputs must agree on what was built.
  */
@@ -52,7 +64,7 @@ export async function mergeLayouts(options: MergeLayoutsOptions): Promise<MergeL
     const store = new BlobStore(join(temporary, "store")), visited = new Map<string, Descriptor>();
     const platforms: (MergedPlatform & { entry: Record<string, unknown>; labels: Record<string, string> })[] = [];
     const carried: { artifactType: string; manifest: Descriptor; subject: Descriptor }[] = [];
-    const statements: { input: string; platforms: string[]; bytes: Uint8Array; name: unknown }[] = [];
+    const statements: { input: string; platforms: string[]; bytes: Uint8Array; name: unknown; materials: Map<string, string> }[] = [];
     let annotations: string | undefined, refName: string | undefined, withoutProvenance: string | undefined;
     for (const [position, directory] of inputs.entries()) {
       const label = options.inputs[position]!, input = new BlobStore(directory);
@@ -96,7 +108,7 @@ export async function mergeLayouts(options: MergeLayoutsOptions): Promise<MergeL
       for (const raw of entries) {
         const entry = object(raw, "Platform descriptor"), d = descriptor(entry), value = object(entry.platform ?? fail("a manifest in the image index has no platform"), "Platform");
         if (d.mediaType !== media.manifest || typeof value.os !== "string" || typeof value.architecture !== "string" || value.variant !== undefined && typeof value.variant !== "string") fail("unsupported platform entry in the image index");
-        const platform: Platform = { os: value.os as string, architecture: value.architecture as string, ...(value.variant ? { variant: value.variant as string } : {}) } as Platform;
+        const platform: Platform = { os: value.os as string, architecture: value.architecture as string, ...(value.variant ? { variant: value.variant as string } : value.architecture === "arm64" ? { variant: "v8" } : {}) } as Platform;
         const existing = platforms.find((item) => platformKey(item.platform) === platformKey(platform));
         if (existing) fail(`${platformName(platform)} is also in ${existing.input}; each platform may appear once`);
         const manifest = object(JSON.parse(Buffer.from(await store.read(d)).toString()), "Image manifest"), config = object(JSON.parse(Buffer.from(await store.read(descriptor(manifest.config))).toString()), "Image config");
@@ -121,7 +133,7 @@ export async function mergeLayouts(options: MergeLayoutsOptions): Promise<MergeL
           const bytes = await store.read(descriptor(layers[0]));
           const statement = object(JSON.parse(Buffer.from(bytes).toString()), "Provenance statement"), subjects = Array.isArray(statement.subject) ? statement.subject as unknown[] : [];
           if (subjects.length !== 1 || object(object(subjects[0], "Provenance subject").digest, "Provenance subject digest").sha256 !== root.d.digest.slice(7)) fail("the provenance statement does not describe this layout's image index");
-          statements.push({ input: label, platforms: [...own.keys()].map((digest) => platformName(platforms.find((item) => item.manifest.digest === digest && item.input === label)!.platform)), bytes, name: object(subjects[0], "Provenance subject").name });
+          statements.push({ input: label, platforms: [...own.keys()].map((digest) => platformName(platforms.find((item) => item.manifest.digest === digest && item.input === label)!.platform)), bytes, name: object(subjects[0], "Provenance subject").name, materials: sharedMaterials(statement) });
           provenance = true;
         } else fail(`artifact ${d.digest} (${d.artifactType}) refers to ${subject.digest === root.d.digest ? "the single-platform image index, whose digest the merged index does not keep" : "a subject outside this layout's image"}; it cannot be carried into the merged index`);
       }
@@ -142,6 +154,10 @@ export async function mergeLayouts(options: MergeLayoutsOptions): Promise<MergeL
     const blobs = new Map(visited);
     if (statements.length) {
       if (new Set(statements.map((item) => JSON.stringify(item.name))).size !== 1) throw new Error("The provenance statements name different images");
+      for (const item of statements.slice(1)) for (const [uri, value] of item.materials) {
+        const expected = statements[0]!.materials.get(uri);
+        if (expected !== undefined && expected !== value) throw new Error(`The layouts are not builds of the same image: the provenance of ${statements[0]!.input} and ${item.input} records different contents for ${uri} (a lockfile, runtime CA or asset input from outside the source tree)`);
+      }
       statements.sort((a, b) => order(a.platforms.join(","), b.platforms.join(",")));
       const digest = (value: string) => ({ sha256: value.slice(7) });
       // The per-platform statements stay verifiable: each is embedded whole and named by its digest.

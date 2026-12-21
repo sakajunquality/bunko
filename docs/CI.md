@@ -40,6 +40,9 @@ Inputs include comma-separated `platforms`, and newline-separated `targets`, `ta
 When each platform has to be built on a host of that platform, for example with `build.aot`, build single-platform layouts in a matrix and merge them in a final job. `merge-layouts` verifies that the layouts are builds of the same image; see [merging per-platform builds](OPERATIONS.md#merging-per-platform-builds).
 
 ```yaml
+env:
+  BUNKO_VERSION: vX.Y.Z # a release that has merge-layouts; the same in every job
+  IMAGE: ghcr.io/OWNER/APP # lowercase
 jobs:
   build:
     strategy:
@@ -55,6 +58,9 @@ jobs:
         with:
           persist-credentials: false
       - uses: sakajunquality/setup-bunko@c46eb7583bdf5cf5c77895399e421199e3f27b9c # v0.3.0
+        with:
+          version: ${{ env.BUNKO_VERSION }}
+          bun-version: 1.5.0 # build.aot needs Bun 1.5 or later
       - run: bunko build . --platform ${{ matrix.platform }} --push=false --oci-layout "$RUNNER_TEMP/layout" --sbom --provenance
       - run: tar -C "$RUNNER_TEMP" -cf "$RUNNER_TEMP/layout.tar" layout
       - uses: actions/upload-artifact@v4
@@ -69,16 +75,18 @@ jobs:
       packages: write
     steps:
       - uses: sakajunquality/setup-bunko@c46eb7583bdf5cf5c77895399e421199e3f27b9c # v0.3.0
+        with:
+          version: ${{ env.BUNKO_VERSION }}
       - uses: actions/download-artifact@v4
         with:
           path: layouts
       - run: for name in amd64 arm64; do mkdir "$name" && tar -C "$name" -xf "layouts/layout-$name/layout.tar"; done
-      - run: bunko merge-layouts amd64/layout arm64/layout --repo "ghcr.io/${{ github.repository }}" --tag "${{ github.sha }}" --auth-source github
+      - run: bunko merge-layouts amd64/layout arm64/layout --repo "$IMAGE" --tag "${{ github.sha }}" --auth-source github
         env:
           GITHUB_TOKEN: ${{ github.token }}
 ```
 
-`merge-layouts` is available from the release after v0.13.0, so the setup step has to select a CLI version that has it. The layouts travel as tar archives so that they arrive exactly as written; artifact upload does not preserve file permissions. Pin the upload and download Actions to commits as the other examples do. The build Action builds every platform in one job and has no merge input; use the CLI as shown.
+`merge-layouts` is available from the release after v0.13.0, and every job has to use the same CLI version, because the merge compares the bunko version of the builds. The repository name must be lowercase, which `github.repository` does not guarantee. The layouts travel as tar archives so that they arrive exactly as written; artifact upload does not preserve file permissions. Pin the upload and download Actions to commits as the other examples do. The build Action builds every platform in one job and has no merge input; use the CLI as shown.
 
 ## Job summary
 
