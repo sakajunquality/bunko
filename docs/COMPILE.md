@@ -100,6 +100,20 @@ Those sizes come from a program of a few lines and do not carry over to a real s
 
 There `aot` made the executable larger while starting about 5.5 times faster, and `trim` removed almost nothing once `aot` was enabled. Bunko passes both flags to Bun unchanged, so the combined effect is Bun's. Measure your own application with `trim`, with `aot` and with both before choosing: the combination that was smallest for the example was the largest here.
 
+### Compiler warnings
+
+Bun's ahead-of-time compiler warns about code it cannot fully compile, for example `TS100058` (a regular expression whose pattern is not a constant may be compiled at run time), `TS100064` (an import path that is not a constant throws at run time if the file is not in the executable) and `TS100096` (the build cannot follow every call of a `require()` created with `createRequire`). The last two describe paths that can throw in production.
+
+Bunko keeps these warnings with the application output. Each build logs one line per warning, `TS100064 index.js:5:1 <message>`, followed by a summary such as `AOT compiler warnings (amd64): 27 × TS100058, 1 × TS100064`, and does so again when the application output comes from the cache. Positions refer to the bundled JavaScript, relative to the output directory; Bun's source excerpts are omitted because a minified bundle is a single line. The image report carries them as `aotWarnings`, with `total`, per-code `counts` and up to 100 `warnings`. Under `--progress json` the lines are ordinary log records.
+
+`build.aotWarnings` decides whether they fail the build: `"warn"` (default), `"error"` for any warning, or a list of compiler codes.
+
+```json
+{"bunko": {"mode": "compile", "build": {"aot": true, "aotWarnings": ["TS100064", "TS100096"]}}}
+```
+
+The setting requires `build.aot` and is evaluated on cache hits too. Editing it in `package.json` changes the source snapshot like any other manifest edit, so the next build compiles again.
+
 ## Validation
 
 The checked-in [compile smoke test](../test/compile-smoke.ts), run with `bun run test:compile-smoke`, checks deterministic compiled images, literal dynamic imports, declared runtime assets, architecture, and authenticated runtime revision by executing containers. [musl validation](MUSL.md#diagnostics-and-validation) also exercises compiled Alpine images. These require the repository's development dependencies and Docker in addition to the compiler prerequisites.

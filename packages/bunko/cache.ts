@@ -3,6 +3,7 @@ import { cacheBackend, type CacheBackend } from "./cache-backends.ts";
 import type { CacheLocation } from "./cache-backend-options.ts";
 import { metric } from "./telemetry.ts";
 import { validateLocations, type LocationDiagnostics } from "./location-diagnostics.ts";
+import { validateAotDiagnostics, type AotDiagnostics } from "./aot-diagnostics.ts";
 import packageMetadata from "../../package.json";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
@@ -99,7 +100,7 @@ export interface CacheRecord {
   schemaVersion: 1; writer?: CacheWriter; key: Digest; kind: "deps" | "assets" | "app" | "runtime"; packFormat: string;
   destination: string; platform: Platform | null; layer: Layer;
   inventory: InventoryEntry[]; native: NativeBinary[];
-  application?: { locations: LocationDiagnostics; entry: string; entrypoints?: Record<string, string>; entries: { path: string; type: "file" | "directory" }[] };
+  application?: { locations: LocationDiagnostics; aotWarnings?: AotDiagnostics; entry: string; entrypoints?: Record<string, string>; entries: { path: string; type: "file" | "directory" }[] };
 }
 /**
  * Maps a pre-install closure plan key to the content-addressed closure key a full
@@ -220,6 +221,7 @@ export class CacheDriver {
       if (typeof app.entry !== "string" || !Array.isArray(app.entries) || app.entries.length > 200_000) throw new Error("Invalid application cache metadata");
       if (expected?.application && (app.entry !== expected.application.entry || !Buffer.from(canonicalJSON(app.entrypoints ?? null)).equals(Buffer.from(canonicalJSON(expected.application.entrypoints))))) throw new Error("Cached named entrypoints do not match project configuration");
       validateLocations(app.locations);
+      if (app.aotWarnings !== undefined) validateAotDiagnostics(app.aotWarnings);
       archivePath(app.entry);
       for (const raw of app.entries) {
         const entry = object(raw, "Cached output");

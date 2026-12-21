@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadProject } from "../packages/bunko/config.ts";
 import { bundle, experimentalCompileFlags, selectToolchain } from "../packages/bunko/toolchain.ts";
+import { aotFailures, aotSummary, aotWarningReader, parseAotWarnings, validateAotDiagnostics } from "../packages/bunko/aot-diagnostics.ts";
 
 const directories: string[] = [];
 afterEach(async () => { await Promise.all(directories.splice(0).map((path) => rm(path, { recursive: true, force: true }))); });
@@ -50,4 +51,53 @@ test("a named entrypoint in compile mode names the single-file form", async () =
   await expect(load({ entrypoints: { api: "index.ts" } })).rejects.toThrow('Named entrypoints require bundle mode or source mode; compile mode takes a single file: replace entrypoints with "entrypoint": "index.ts"');
   await expect(load({ entrypoints: { api: "index.ts" }, defaultEntrypoint: "api" })).rejects.toThrow('replace entrypoints and defaultEntrypoint with "entrypoint": "index.ts"');
   await expect(load({ entrypoints: { api: "index.ts", worker: "worker.ts" } })).rejects.toThrow("build each one as its own compile-mode target, or dispatch on process.argv inside one entrypoint");
+});
+
+test("AOT compiler warnings are parsed without excerpts or build paths, validated as cache input and matched against the policy", () => {
+  const outdir = "/tmp/bunko-build/out";
+  const stderr = `5 | import(name).catch(() => {});
+    ^
+\x1b[33mwarn\x1b[0m: TS100064: this import path isn't a constant, so it throws at run time if the file isn't in the executable. Add the file as an entry point, or build with --aot-allow-code-from-disk
+   at ${outdir}/index.js:5:1
+
+1 | new RegExp(pattern)
+warn: TS100058: a pattern that isn't a constant
+   at /elsewhere/index.js:1:1
+warn: TS100058: a pattern that isn't a constant
+unrelated: TS1: not a warning
+`;
+  const parsed = parseAotWarnings(stderr, [outdir]);
+  expect(parsed).toEqual({ total: 3, counts: { TS100058: 2, TS100064: 1 }, warnings: [
+    { code: "TS100064", message: "this import path isn't a constant, so it throws at run time if the file isn't in the executable. Add the file as an entry point, or build with --aot-allow-code-from-disk", file: "index.js", line: 5, column: 1 },
+    { code: "TS100058", message: "a pattern that isn't a constant" }, { code: "TS100058", message: "a pattern that isn't a constant" },
+  ] });
+  expect(Object.keys(parsed.counts)).toEqual(["TS100058", "TS100064"]);
+  expect(aotSummary(parsed)).toBe("2 × TS100058, 1 × TS100064");
+  expect(validateAotDiagnostics(JSON.parse(JSON.stringify(parsed)))).toEqual(parsed);
+  expect(parseAotWarnings("", [outdir])).toEqual({ total: 0, counts: {}, warnings: [] });
+  const many = parseAotWarnings("warn: TS100058: x\n".repeat(150), [outdir]);
+  expect([many.total, many.warnings.length]).toEqual([150, 100]);
+  expect(validateAotDiagnostics(many).total).toBe(150);
+  for (const invalid of [{ ...parsed, total: 4 }, { ...parsed, counts: { TS100058: 3 } }, { ...parsed, counts: { nope: 3 } }, { ...parsed, warnings: [{ ...parsed.warnings[0], file: "/host/index.js" }, ...parsed.warnings.slice(1)] }, { ...parsed, warnings: [{ code: "TS100058", message: "x", line: 1 }, ...parsed.warnings.slice(1)] }, { ...parsed, warnings: [{ code: "TS9", message: "x" }, ...parsed.warnings.slice(1)] }]) expect(() => validateAotDiagnostics(invalid)).toThrow(/Invalid AOT/);
+  // Streaming input split anywhere gives the same records, and an oversized excerpt line is cut, not retained.
+  const reader = aotWarningReader([outdir]);
+  for (const piece of (`1 | ${"x".repeat(100_000)}\n` + stderr).match(/[\s\S]{1,7}/g)!) reader.push(piece);
+  expect(reader.tail().length).toBeLessThan(8192);
+  expect(reader.finish()).toEqual(parsed);
+  expect(aotFailures(parsed, "warn")).toEqual([]);
+  expect(aotFailures(parsed, "error")).toEqual(["TS100058", "TS100064"]);
+  expect(aotFailures(parsed, ["TS100064", "TS100096"])).toEqual(["TS100064"]);
+  expect(aotFailures(undefined, "error")).toEqual([]);
+});
+
+test("build.aotWarnings is a policy outside the bundler settings and requires build.aot", async () => {
+  const root = await mkdtemp(join(tmpdir(), "bunko-compile-test-")); directories.push(root);
+  const load = async (bunko: unknown) => { await writeFile(join(root, "package.json"), JSON.stringify({ name: "compile-fixture", module: "index.ts", bunko })); return loadProject({ path: root, mode: "compile" }); };
+  await writeFile(join(root, "index.ts"), "console.log(1);");
+  expect((await load({ build: { aot: true } })).aotWarnings).toBe("warn");
+  expect((await load({ build: { aot: true, aotWarnings: ["TS100064"] } })).aotWarnings).toEqual(["TS100064"]);
+  // The policy is not a bundler setting.
+  expect((await load({ build: { aot: true, aotWarnings: "error" } })).build).toEqual((await load({ build: { aot: true } })).build);
+  for (const aotWarnings of ["fatal", [], ["100064"], [1], true]) await expect(load({ build: { aot: true, aotWarnings } })).rejects.toThrow("build.aotWarnings must be warn, error or a list of compiler codes such as TS100064");
+  await expect(load({ build: { aotWarnings: "error" } })).rejects.toThrow("build.aotWarnings requires build.aot");
 });
