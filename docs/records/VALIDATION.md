@@ -1,6 +1,6 @@
 # Design and implementation validation records
 
-Recorded on 2026-09-07 as supporting evidence for [DESIGN.md](DESIGN.md). Sections 1–7 describe the initial investigation; sections 8–12 record validation after each implementation milestone. Results and outstanding work are historical, not claims that every current feature was available at every stage. Later correctness work is recorded in [REVIEW_FIXES.md](REVIEW_FIXES.md).
+Recorded on 2026-09-07 as supporting evidence for [DESIGN.md](../DESIGN.md). Sections 1–7 describe the initial investigation; sections 8–12 record validation after each implementation milestone. Results and outstanding work are historical, not claims that every current feature was available at every stage. Later correctness work is recorded in [REVIEW_FIXES.md](REVIEW_FIXES.md).
 
 ## 1. Environment and scope
 
@@ -187,7 +187,7 @@ The design replaces the original proposal's requirement to finish every item bef
 
 ## 8. Initial image composition validation
 
-Implemented the TypeScript/Bun CLI, snapshots, bundling, deterministic tar/gzip, a public Registry reader, and OCI composition/layout. The original proposal moved to [archive/SPEC-v0.1.md](archive/SPEC-v0.1.md); [SPEC.md](SPEC.md) became the implemented contract.
+Implemented the TypeScript/Bun CLI, snapshots, bundling, deterministic tar/gzip, a public Registry reader, and OCI composition/layout. The original proposal moved to [archive/SPEC-v0.1.md](../archive/SPEC-v0.1.md); [SPEC.md](../SPEC.md) became the implemented contract.
 
 ### Automated checks
 
@@ -287,7 +287,7 @@ After checking the official kind 0.33.0 macOS arm64 binary checksum, the probe c
 
 ### Outstanding interoperability and performance work
 
-Live GHCR/GAR/Docker Hub/ECR publication, real private npm authentication, and provider-specific mounts were not verified. See [REGISTRIES.md](REGISTRIES.md). HTML container serving, arbitrary native ABI compatibility, musl, other Bun versions, repeated benchmarks, and buildx comparisons remained untested.
+Live GHCR/GAR/Docker Hub/ECR publication, real private npm authentication, and provider-specific mounts were not verified. See [REGISTRIES.md](../REGISTRIES.md). HTML container serving, arbitrary native ABI compatibility, musl, other Bun versions, repeated benchmarks, and buildx comparisons remained untested.
 
 CI runs typechecks, unit/integration tests, and bundled CLI checks on Linux/macOS, plus real Distribution smoke on Linux. Smoke builds both architectures but runs amd64 on Linux CI; the local record includes both architectures.
 

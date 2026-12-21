@@ -1,6 +1,6 @@
 # Release distribution and setup Action
 
-The current published release is **0.12.12**. The dedicated [Marketplace setup Action](https://github.com/marketplace/actions/setup-bunko) is versioned independently: setup-bunko v0.2.1 installs CLI v0.12.11 by default. The [published alpha.2 validation](PUBLISHED_RELEASE_VALIDATION.md) records historical installation and registry evidence; it does not certify a later release. The artifact is a bundled JavaScript CLI run by Bun. The published 0.12.12 CLI supports Linux/macOS runners and Bun `>=1.3.13 <1.4 || >=1.4.2 <1.6`, validated with 1.3.13, 1.4.5 and 1.5.0. Bun 1.4.0/1.4.1 users can retain immutable v0.10.0; see [compatibility](COMPATIBILITY.md). Version 0.1.4 remains available for Bun 1.3.11/1.3.12. Native standalone executables remain future work. npm distribution is implemented through a separate [verified packaging workflow](NPM_DISTRIBUTION.md).
+The current published release is **0.12.12**. The dedicated [Marketplace setup Action](https://github.com/marketplace/actions/setup-bunko) is versioned independently: setup-bunko v0.2.1 installs CLI v0.12.11 by default. The [published alpha.2 validation](records/PUBLISHED_RELEASE_VALIDATION.md) records historical installation and registry evidence; it does not certify a later release. The artifact is a bundled JavaScript CLI run by Bun. The published 0.12.12 CLI supports Linux/macOS runners and Bun `>=1.3.13 <1.4 || >=1.4.2 <1.6`, validated with 1.3.13, 1.4.5 and 1.5.0. Bun 1.4.0/1.4.1 users can retain immutable v0.10.0; see [compatibility](COMPATIBILITY.md). Version 0.1.4 remains available for Bun 1.3.11/1.3.12. Native standalone executables remain future work. npm distribution is implemented through a separate [verified packaging workflow](NPM_DISTRIBUTION.md).
 
 For maintainers, follow the [release checklist](RELEASE_CHECKLIST.md) for commit/tag guards, publication order, consumer verification and failure recovery.
 
@@ -95,7 +95,7 @@ bun ./bunko.js build /path/to/app --repo ghcr.io/OWNER
 
 The CLI file is portable between supported hosts. Use the supplied notices when redistributing it. Its bundled runtime has no external npm module requirement, but the applications being built still need their declared dependency installs and suitable Linux base images.
 
-Historical pre-release review and validation are recorded in [RELEASE_REVIEW.md](RELEASE_REVIEW.md) and [the alpha.2 validation summary](validation/alpha2-release.json).
+Historical pre-release review and validation are recorded in [RELEASE_REVIEW.md](records/RELEASE_REVIEW.md) and [the alpha.2 validation summary](validation/alpha2-release.json).
 
 ### Selecting the latest stable CLI
 

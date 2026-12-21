@@ -28,9 +28,9 @@ The inventory above is a dated snapshot. New commits, comments, workflow runs, o
 
 ## Licensing and distribution
 
-The project uses [MIT](../LICENSE), selected by the owner. `package.json` declares the same license. Its `private:true` field prevents accidental npm publication; it does not control GitHub visibility and can remain true in a public GitHub repository.
+The project uses [MIT](../../LICENSE), selected by the owner. `package.json` declares the same license. Its `private:true` field prevents accidental npm publication; it does not control GitHub visibility and can remain true in a public GitHub repository.
 
-The CLI includes YAML's ISC notice, TypeScript's complete Apache-2.0 license, and TypeScript's upstream third-party notices, including Unicode attribution. [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) reproduces those texts with line-ending and trailing-whitespace normalization. The MIT license is embedded in the CLI and shipped as LICENSE. Release preparation, checksum verification, installation, and publication all include that asset. Third-party material keeps its own terms.
+The CLI includes YAML's ISC notice, TypeScript's complete Apache-2.0 license, and TypeScript's upstream third-party notices, including Unicode attribution. [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md) reproduces those texts with line-ending and trailing-whitespace normalization. The MIT license is embedded in the CLI and shipped as LICENSE. Release preparation, checksum verification, installation, and publication all include that asset. Third-party material keeps its own terms.
 
 ## GitHub Actions
 
@@ -42,7 +42,7 @@ The repository's default workflow token permissions are read-only, and Actions c
 
 ## Alpha.2 distribution follow-up
 
-The updated source, all reachable Git history, unique historical blob contents and prepared distribution were scanned again with Gitleaks 8.30.1; no credentials were detected. A separate byte inspection found that Bun had embedded TypeScript's absolute build-time directory/file globals in candidate bundles. The shared bundler now resolves those globals at runtime, and release regressions reject checkout paths in the CLI. Those earlier candidates are superseded. This distinction matters: a secret scanner alone does not detect every identifying build path. The [reviewed candidate evidence](validation/alpha2-release.json) records exact artifact hashes and runtime results.
+The updated source, all reachable Git history, unique historical blob contents and prepared distribution were scanned again with Gitleaks 8.30.1; no credentials were detected. A separate byte inspection found that Bun had embedded TypeScript's absolute build-time directory/file globals in candidate bundles. The shared bundler now resolves those globals at runtime, and release regressions reject checkout paths in the CLI. Those earlier candidates are superseded. This distinction matters: a secret scanner alone does not detect every identifying build path. The [reviewed candidate evidence](../validation/alpha2-release.json) records exact artifact hashes and runtime results.
 
 
 ## Post-release publication review

@@ -4,4 +4,4 @@ Claude Code performed an initial read-only review and a focused follow-up. Findi
 
 Regression coverage includes unrelated member reuse with changing audit identity, shared config and mode invalidation, ignored entrypoints/extended configs/partial asset matches, ignored malformed configs, bounded execution and cache corruption. Existing independent determinism iterations retain separate bundle generation. The complete suite passed at the checkpoint; subsequent local/TLS/compression additions also passed the expanded suite.
 
-The [builder comparison](BUILD_COMPARISON.md) records actual repeated measurements and their limits. It includes a frozen CLI digest and does not infer whole-system resource use from client-only counters.
+The [builder comparison](../BUILD_COMPARISON.md) records actual repeated measurements and their limits. It includes a frozen CLI digest and does not infer whole-system resource use from client-only counters.
