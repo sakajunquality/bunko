@@ -54,6 +54,7 @@ export function locationReferences(code: string, file: string, analysis?: () => 
   const binding = (node: Node, name: string) => { for (let scope: Scope | undefined = scopes.get(node); scope; scope = scope.parent) if (scope.names.has(name)) return scope; };
   const loaders = new Map<Scope, Set<string>>(), factories = new Set(["createRequire"]);
   const loaderAlias = (at: Node, name: string) => { const scope = binding(at, name); return scope !== undefined && loaders.get(scope)?.has(name) === true; };
+  const loaderCopies: [Node, string, string][] = [];
   // createRequire may be imported or destructured under another name.
   (function imports(node: Node) {
     if (is(node, "ImportDeclaration") && moduleBuiltin(node.source)) for (const item of node.specifiers) if (is(item, "ImportSpecifier") && propertyName(item.imported) === "createRequire") factories.add(item.local.name);
@@ -63,10 +64,16 @@ export function locationReferences(code: string, file: string, analysis?: () => 
   (function collect(node: Node) {
     if (is(node, "VariableDeclarator") && is(node.id, "Identifier")) {
       const init = unwrap(node.init), access = init ? member(init) : undefined, callee = is(init, "CallExpression") ? unwrap(init.callee) : undefined, scope = binding(node, node.id.name);
-      if (scope && ((is(init, "Identifier") && (/^_*require$/.test(init.name) || loaderAlias(node, init.name))) || access?.name === "require" || (callee && (is(callee, "Identifier") ? factories.has(callee.name) : member(callee)?.name === "createRequire")))) (loaders.get(scope) ?? loaders.set(scope, new Set()).get(scope)!).add(node.id.name);
+      if (scope && is(init, "Identifier") && !/^_*require$/.test(init.name)) loaderCopies.push([node, node.id.name, init.name]);
+      if (scope && ((is(init, "Identifier") && /^_*require$/.test(init.name)) || access?.name === "require" || (callee && (is(callee, "Identifier") ? factories.has(callee.name) : member(callee)?.name === "createRequire")))) (loaders.get(scope) ?? loaders.set(scope, new Set()).get(scope)!).add(node.id.name);
     }
     forEachChild(node, collect);
   })(source);
+  // A copy of a loader is a loader, whichever declaration comes first in the source.
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const [node, alias, source] of loaderCopies) if (loaderAlias(node, source) && !loaderAlias(node, alias)) { const scope = binding(node, alias)!; (loaders.get(scope) ?? loaders.set(scope, new Set()).get(scope)!).add(alias); changed = true; }
+  }
   const loadsFrom = (callee: Node | null | undefined, at: Node) => is(callee, "Import") || (is(callee, "Identifier") ? /^_*require$/.test(callee.name) || loaderAlias(at, callee.name) : (callee ? member(callee)?.name === "require" : false));
   /** The reference lies within the first argument of a loading call. */
   const insideLoad = (node: Node, ancestors: Node[]) => {
@@ -133,6 +140,8 @@ export function resolveReferences(code: string, file: string, kept: (specifier: 
   const declarations = new Map<Scope, Map<string, number>>(), requireAliases: Bindings = new Map();
   /** The module's own CommonJS require was replaced somewhere, so it may no longer resolve from this module. */
   let requireWritten = false, resolveOverridden = false;
+  /** `const alias = source` declarations, resolved after collection so a closure may copy a later declaration. */
+  const copies: [Node, string, string][] = [];
   const write = (node: Node, name: string) => { mark(reassigned, node, name); if (name === "require" && !binding(node, name)) requireWritten = true; };
   const mark = (set: Bindings, node: Node, name: string) => { const scope = binding(node, name); if (scope) (set.get(scope) ?? set.set(scope, new Set()).get(scope)!).add(name); };
   const marked = (set: Bindings, node: Node, name: string) => { const scope = binding(node, name); return scope !== undefined && set.get(scope)?.has(name) === true; };
@@ -163,11 +172,7 @@ export function resolveReferences(code: string, file: string, kept: (specifier: 
   const metaRequire = (node: Node | null | undefined) => { const inner = unwrap(node), access = inner ? member(inner) : undefined, base = unwrap(access?.base); return access?.name === "require" && is(base, "MetaProperty") && base.meta.name === "import" && base.property.name === "meta"; };
   (function collect(node: Node) {
     if (is(node, "VariableDeclarator") && is(node.id, "Identifier") && metaRequire(node.init)) { mark(created, node, node.id.name); mark(metaAliases, node, node.id.name); }
-    // An alias of an alias carries every role of the binding it copies.
-    if (is(node, "VariableDeclarator") && is(node.id, "Identifier")) {
-      const init = unwrap(node.init);
-      if (is(init, "Identifier") && binding(node, init.name)) for (const roles of [created, metaAliases, requireAliases]) if (marked(roles, node, init.name)) mark(roles, node, node.id.name);
-    }
+    if (is(node, "VariableDeclarator") && is(node.id, "Identifier")) { const init = unwrap(node.init); if (is(init, "Identifier") && binding(node, init.name)) copies.push([node, node.id.name, init.name]); }
     // `const load = require` loads modules like require itself.
     if (is(node, "VariableDeclarator") && is(node.id, "Identifier")) { const init = unwrap(node.init); if (is(init, "Identifier") && init.name === "require" && !binding(node, "require")) mark(requireAliases, node, node.id.name); }
     // An alias that is assigned again may hold any resolver, so it no longer counts as starting at this module.
@@ -193,6 +198,11 @@ export function resolveReferences(code: string, file: string, kept: (specifier: 
     }
     forEachChild(node, collect);
   })(source);
+  // An alias carries every role of the binding it copies, including the doubt that a write left on it.
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const [node, alias, source] of copies) for (const roles of [created, metaAliases, requireAliases, reassigned]) if (marked(roles, node, source) && !marked(roles, node, alias)) { mark(roles, node, alias); changed = true; }
+  }
   const found: ResolveReference[] = [];
   /** The call's result is what a `require(...)`, `import.meta.require(...)` or `import(...)` loads. */
   /** A callee that loads code: `import()`, a require function, `<object>.require`, a resolver, or an alias of any of them. */
