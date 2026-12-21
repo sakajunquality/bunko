@@ -1,6 +1,18 @@
 import { canonicalJSON, sha256 } from "../oci/digest.ts";
 import type { Project } from "./config.ts";
 
+/**
+ * Digest of the effective configuration of a target: `package.json.bunko` with every command-line override applied,
+ * without the platform. Builds of one image on separate hosts share it, which `merge-layouts` relies on, since the
+ * source digest covers files only. Every value hashed here is already readable from the image it configures.
+ */
+export function configDigest(project: Project): string {
+  const { mode, entrypoint, entrypoints, defaultEntrypoint, external, depsStrategy, depsSource, nativeRequired, workdir, bunPath, runtimeInject, runtimeLibc, runtimeCpu, runtimeKind, nodeVersion, runtimeArgs, args, user, env, ports,
+    labels, annotations, inheritBaseOciLabels, allowIgnoredScripts, assets, assetMappings, assetExcludes, assetMode, runtimeSystemCaTrust, dataPath, build } = project;
+  return sha256(canonicalJSON(JSON.parse(JSON.stringify({ mode, entrypoint, entrypoints, defaultEntrypoint, external, depsStrategy, depsSource, nativeRequired, workdir, bunPath, runtimeInject, runtimeLibc, runtimeCpu, runtimeKind, nodeVersion, runtimeArgs, args, user, env, ports,
+    labels, annotations, inheritBaseOciLabels, allowIgnoredScripts, assets, assetMappings, assetExcludes, assetMode, runtimeSystemCaTrust, certificateCount: project.runtimeCAs.length, dataPath, build }))));
+}
+
 /** Describe effective build policy without serializing define or runtime argument values. */
 export function buildParameters(project: Project) {
   return {

@@ -42,7 +42,7 @@ The merge does not rebuild anything. Platform manifests are copied unchanged and
 The inputs must be builds of the same image. The merge fails when they disagree on:
 
 - the image name, or the annotations of the image index, which include the base image index;
-- any `org.bunko.*` label other than the per-platform base manifest (`org.bunko.base.digest`, `org.bunko.rebase.metadata`): the source digest, which covers the lockfile and `package.json`, the bunko version and builder digest, the Bun toolchain, the mode, the packing format, the runtime libc and the base index digest;
+- any `org.bunko.*` label other than the per-platform base manifest (`org.bunko.base.digest`, `org.bunko.rebase.metadata`): the source digest, which covers the lockfile and `package.json`, the configuration digest (`org.bunko.config.digest`: the effective `package.json.bunko` settings with every command-line override such as `--define`, without the platform), the bunko version and builder digest, the Bun toolchain, the mode, the packing format, the runtime libc and the base index digest;
 - `org.opencontainers.image.revision` or `org.opencontainers.image.source`;
 - whether a provenance attestation is present.
 

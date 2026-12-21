@@ -109,6 +109,13 @@ test("layouts that are not builds of the same image are refused", async () => {
   await writeFile(join(f.source, "src/server.ts"), 'console.log("changed");\n');
   await f.one("linux/arm64", "arm64-changed");
   await expect(mergeLayouts({ inputs: [amd, join(f.root, "arm64-changed")], output: join(f.root, "x") })).rejects.toThrow(/not builds of the same image: label org\.bunko\.source\.digest is "sha256:[0-9a-f]+" for linux\/amd64 \(.*amd64\) and "sha256:[0-9a-f]+" for linux\/arm64\/v8/);
+  // The same files with another command-line override: the source digest is equal, the configuration is not.
+  await writeFile(join(f.source, "src/server.ts"), 'console.log("hello bunko");\n');
+  await f.one("linux/arm64", "arm64-define", { define: { "process.env.FLAVOR": '"other"' } });
+  await expect(mergeLayouts({ inputs: [amd, join(f.root, "arm64-define")], output: join(f.root, "x") })).rejects.toThrow("not builds of the same image: label org.bunko.config.digest is");
+  await f.one("linux/arm64", "arm64-args", { runtimeArgs: ["--smol"] });
+  await expect(mergeLayouts({ inputs: [amd, join(f.root, "arm64-args")], output: join(f.root, "x") })).rejects.toThrow("label org.bunko.config.digest is");
+  await writeFile(join(f.source, "src/server.ts"), 'console.log("changed");\n');
   // A different base index.
   const other = await temporary(); roots.push(other);
   const base = await dualBase(join(other, "base"));
