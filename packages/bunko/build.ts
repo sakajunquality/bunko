@@ -348,12 +348,12 @@ async function prepareBuild(options: BuildOptions, context: BuildContext): Promi
     }
     const libraryPath = (base: BaseImage) => project.env.LD_LIBRARY_PATH ?? base.config.config?.Env?.findLast((value) => value.startsWith("LD_LIBRARY_PATH="))?.slice(16) ?? "";
     const compileRuntimes: Awaited<ReturnType<typeof downloadRuntime>>[] = [];
-    if (project.mode === "compile") for (const platform of project.platforms) compileRuntimes.push(await stage("runtime", () => context.runtime(platform, project.runtimeLibc), platform));
+    if (project.mode === "compile") for (const platform of project.platforms) compileRuntimes.push(await stage("runtime", () => context.runtime(platform, project.runtimeLibc, project.runtimeCpu), platform));
     for (const [index, runtime] of compileRuntimes.entries()) assertRuntimeBase(runtime.metadata, await filesystem(bases[index]!), libraryPath(bases[index]!));
     const runtimes: { executable: { source: string; size: number }; tree: BaseFilesystem; metadata: InjectedRuntime }[] = [];
     if (project.runtimeInject) {
       for (const [index, platform] of project.platforms.entries()) {
-        const runtime = await stage("runtime", () => context.runtime(platform, project.runtimeLibc), platform);
+        const runtime = await stage("runtime", () => context.runtime(platform, project.runtimeLibc, project.runtimeCpu), platform);
         runtime.metadata.path = project.bunPath;
         const tree = await filesystem(bases[index]!);
         runtimes.push({ ...runtime, tree });

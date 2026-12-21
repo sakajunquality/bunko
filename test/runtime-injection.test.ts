@@ -32,6 +32,18 @@ test("runtime injection rejects unsupported modes, libc, versions and destinatio
   await project(root, { bunko: { base: "example/base", runtime: { inject: "release", libc: "musl" } } });
   expect((await loadProject({ path: root })).runtimeLibc).toBe("musl");
   expect(runtimeAsset(toolchain, { os: "linux", architecture: "amd64" })).toBe("bun-linux-x64-baseline");
+  // runtime.cpu selects the x64 release build; arm64 has a single build and ignores it.
+  expect(runtimeAsset(toolchain, { os: "linux", architecture: "amd64" }, "glibc", "modern")).toBe("bun-linux-x64");
+  expect(runtimeAsset(toolchain, { os: "linux", architecture: "amd64" }, "musl", "modern")).toBe("bun-linux-x64-musl");
+  expect(runtimeAsset(toolchain, { os: "linux", architecture: "amd64" }, "musl")).toBe("bun-linux-x64-musl-baseline");
+  expect(runtimeAsset(toolchain, platform, "glibc", "modern")).toBe("bun-linux-aarch64");
+  for (const [config, message] of [[{ base: "example/base", runtime: { cpu: "modern" } }, "requires compile mode or runtime injection"], [{ mode: "compile", runtime: { cpu: "avx2" } }, "baseline or modern"]] as const) {
+    await project(root, { bunko: config }); await expect(loadProject({ path: root })).rejects.toThrow(message);
+  }
+  await project(root, { bunko: { mode: "compile", runtime: { cpu: "modern" } } }); expect((await loadProject({ path: root })).runtimeCpu).toBe("modern");
+  await project(root, { bunko: { base: "example/base", runtime: { inject: "release", cpu: "modern" } } }); expect((await loadProject({ path: root })).runtimeCpu).toBe("modern");
+  await project(root, { bunko: { mode: "compile" } }); expect((await loadProject({ path: root })).runtimeCpu).toBe("baseline");
+  expect((await loadProject({ path: root, runtimeCpu: "modern" })).runtimeCpu).toBe("modern");
   for (const version of ["1.3.12", "1.3.13", "1.4.0", "1.4.1", "1.4.3", "1.5.1", "1.6.0"]) expect(() => runtimeAsset({ ...toolchain, version }, platform)).toThrow("supports official Bun");
   expect(() => validateCacheOptions({localCache:false,runtimeCache:"cache"})).toThrow("requires local caching");
 });

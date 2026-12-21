@@ -11,7 +11,7 @@ Injection is opt-in. Normal builds still use an existing Bun-containing base.
 }
 ```
 
-Use a digest-pinned base for reproducible builds. An explicit base (configuration, CLI, BUNKO_DEFAULT_BASE, or local OCI layout) is required. Development builds support bundle/source modes, Linux amd64/arm64, and official Bun 1.4.2, 1.4.4, 1.4.5 and 1.5.0 toolchains. It uses x64-baseline for amd64 and aarch64 for arm64. Compile mode, unsupported versions and custom revisions that cannot be matched to the release are rejected. Injection does not change the default base, install native-addon libraries, add Node.js/shell tools, or run package hooks.
+Use a digest-pinned base for reproducible builds. An explicit base (configuration, CLI, BUNKO_DEFAULT_BASE, or local OCI layout) is required. Development builds support bundle/source modes, Linux amd64/arm64, and official Bun 1.4.2, 1.4.4, 1.4.5 and 1.5.0 toolchains. It uses x64-baseline for amd64 and aarch64 for arm64; `runtime.cpu: "modern"` selects the non-baseline x64 build, which requires AVX2 (see [x64 runtime build](COMPILE.md#x64-runtime-build)). Compile mode, unsupported versions and custom revisions that cannot be matched to the release are rejected. Injection does not change the default base, install native-addon libraries, add Node.js/shell tools, or run package hooks.
 
 ## Trust and downloads
 

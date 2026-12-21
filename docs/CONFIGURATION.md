@@ -11,6 +11,7 @@ The CLI process itself must run on a supported Bun version, including for diagno
 | `runtime.nodePath` | Absolute Node executable path in custom bases or layouts | [Node bases](NODE_RUNTIME.md#bases-and-runtime-identity) |
 | `runtime.bunPath` | Absolute Bun executable path (Bun mode only) | [Runtime injection](RUNTIME_INJECTION.md) |
 | `runtime.libc` | `glibc` or `musl` target policy | [musl support](MUSL.md) |
+| `runtime.cpu` | `baseline` or `modern` x64 runtime build for compile mode and runtime injection | [compile mode](COMPILE.md#x64-runtime-build) |
 | `runtime.inject` | `release` for authenticated Bun runtime injection | [Runtime injection](RUNTIME_INJECTION.md) |
 | `runtime.args` | Runtime-specific argv before the application entrypoint | [Runtime arguments](#bun-runtime-arguments) |
 
