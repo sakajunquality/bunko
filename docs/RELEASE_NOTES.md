@@ -8,11 +8,16 @@ The `Bundle contains a build snapshot path` error now names exactly the packages
 
 This change adds no persisted format and leaves the cache identity of builds without `build.packageFiles` unchanged.
 
+<<<<<<< HEAD
 A failed bundle now reports where Bun raised each error: `Bun build failed (exit 1): This require() expression will not be bundled because the argument is not a string literal (node_modules/express/lib/view.js:81:13)`. Before, only native packages were named, and finding any other computed `require()` meant re-running Bun's bundler by hand. For such a call outside a native package the message also names the two settings that accept it: `"build": {"allowUnresolved": [""]}` and `build.alias`.
 
 Data imports may name a file inside an installed package, such as `import manifest from "katex/package.json" with { type: "json" }`; they were limited to relative paths. The file is embedded like a relative data import and must lie inside the build input; a package in `bunko.external` keeps the import for the runtime. A rejected data import now names the importing file, the specifier and the loader.
 
 Bun loads the target of a literal `require.resolve("<package>/font.woff")` as a module, so a target that is not JavaScript failed with `Unsupported or invalid executable syntax`. The error now names the file, the call that passes it to `require.resolve` and the `build.packageFiles` entry that relocates it.
+||||||| 6062c5c
+=======
+`build.aot` compiles the bundled JavaScript with an empty `tsconfig.json` instead of the project's. Bun's ahead-of-time compiler type-checks with the nearest `tsconfig.json`, and a project whose `compilerOptions.types` names a development package such as `bun-types` can fail there with TS2688, because the build tree installs production dependencies only. A failed AOT compile now quotes the compiler's first error and mentions the host libc requirement only when the output is about libc; it used to end every failure with that requirement.
+>>>>>>> origin/main
 
 # v0.13.0
 

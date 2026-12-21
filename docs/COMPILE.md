@@ -138,6 +138,7 @@ The authenticated runtime, the release revision check and the ELF checks apply u
 Bun 1.5 also added an experimental ahead-of-time compiler. `build.aot`, also from bunko 0.12.12, passes `--aot`, which compiles the bundled JavaScript to machine code at build time and leaves the JIT out of the executable. Like `build.trim`, it is off by default, compile-only, needs a Bun 1.5 or later toolchain, and enters the application cache key only when enabled. It has these limits:
 
 - Bun's ahead-of-time compiler cannot cross-compile. Bunko must run on Linux with the target's architecture, and the build fails before compiling otherwise. The host libc must also match `runtime.libc`; Bun rejects a mismatch. A multi-platform build therefore needs one invocation per platform on a native host.
+- The compiler runs with an empty `tsconfig.json`, not the project's: the bundled JavaScript needs no project setting, and `compilerOptions.types` entries such as `bun-types` name development packages that the build tree does not install. When the compile fails, the build error quotes the compiler's first error.
 - Bunko compiles the bundled output, not the TypeScript sources, so type annotations do not inform the generated code.
 - Bun documents behavior differences for ahead-of-time executables, including read-only built-in methods, interpreted `eval`, and slower steady-state throughput than the JIT for some servers. See [Bun's compatibility notes](https://bun.com/docs/compiler/compatibility).
 

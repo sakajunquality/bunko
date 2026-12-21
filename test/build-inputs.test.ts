@@ -164,7 +164,8 @@ test("data imports may name a file inside an installed package, and rejected one
   expect(external.success).toBe(true);
   expect(await readFile(join(source, "out-external/src/server.js"), "utf8")).toContain('"data-pkg/package.json"');
   for (const [specifier, message] of [["data-pkg/missing.json", 'Cannot resolve data import: src/server.ts imports "data-pkg/missing.json" with { type: "json" }'], ["./missing.json", 'Data import does not exist: src/server.ts imports "./missing.json" with { type: "json" }'],
-    ["/etc/hosts", 'Data import attributes require a relative file path or a file inside a package: src/server.ts imports "/etc/hosts" with { type: "json" }'], ["@/data.json", 'Data import attributes require a relative file path or a file inside a package: src/server.ts imports "@/data.json" with { type: "json" }']] as const) {
+    ["/etc/hosts", 'Data import attributes require a relative file path or a file inside a package: src/server.ts imports "/etc/hosts" with { type: "json" }'], ["@/data.json", 'Data import attributes require a relative file path or a file inside a package: src/server.ts imports "@/data.json" with { type: "json" }'],
+    ["data-pkg/../other/x.json", 'Data import attributes require a relative file path or a file inside a package: src/server.ts imports "data-pkg/../other/x.json" with { type: "json" }']] as const) {
     await writeFile(join(source, "src/server.ts"), `import data from ${JSON.stringify(specifier)} with { type: "json" }; console.log(data);`);
     const failed = await run(source);
     expect(failed.success).toBe(false);
@@ -183,6 +184,10 @@ test("a package data import that the build target resolves to another file fails
   const failed = await node().catch((error: Error) => error);
   expect(failed instanceof Error ? failed.message : failed.logs.map((entry) => entry.message).join()).toContain('Data import "cond/data" in src/server.ts resolves to a different file for this build target');
   expect((await run(source)).success).toBe(true);
+  // Registering the file the target selects under another specifier does not make the first import match.
+  await writeFile(join(source, "src/server.ts"), 'import data from "cond/data" with { type: "text" }; import other from "cond/node.txt" with { type: "text" }; console.log(data, other);');
+  const both = await node().catch((error: Error) => error);
+  expect(both instanceof Error ? both.message : both.logs.map((entry) => entry.message).join()).toContain('Data import "cond/data" in src/server.ts resolves to a different file for this build target');
   await writeFile(join(source, "src/server.ts"), 'import data from "cond/node.txt" with { type: "text" }; console.log(data);');
   expect((await node()).success).toBe(true);
 });
@@ -200,6 +205,10 @@ test("a file that is not JavaScript and is named in require.resolve fails with t
   expect(failed.logs.map((entry) => entry.message).join()).toBe('node_modules/fonts/regular.woff is not JavaScript, but Bun loads it as a module because node_modules/fonts/lib/index.js:1:22 passes it to require.resolve(). List "fonts" in build.packageFiles with "regular.woff" so the call returns the shipped file, or keep the package in node_modules through bunko.external in bundle mode.');
   const node = await guardedBuild({ target: "node", root: source, contextRoot: source, entrypoint: "src/server.ts", outdir: join(source, "out-node"), external: [], minify: false, sourcemap: "none", define: {} });
   expect(node.logs.map((entry) => entry.message).join()).toContain('Keep "fonts" in bunko.external so the file stays in node_modules.');
+  // A relative target names its caller too.
+  await writeFile(join(pkg, "lib/index.js"), '\nexports.font = () => require.resolve("../regular.woff");\n');
+  expect((await run(source)).logs.map((entry) => entry.message).join()).toContain("because node_modules/fonts/lib/index.js:2:22 passes it to require.resolve()");
+  await writeFile(join(pkg, "lib/index.js"), 'exports.font = () => require.resolve("fonts/regular.woff");\n');
   // Following the advice replaces the call, so Bun no longer loads the file.
   const relocated = await guardedBuild({ root: source, contextRoot: source, entrypoint: "src/server.ts", outdir: join(source, "out"), external: [], minify: false, sourcemap: "none", define: {}, packageFiles: ["fonts"], packageFilesRoot: "/app/.bunko-packages" });
   expect(relocated.logs.map((entry) => entry.message)).toEqual([]);
