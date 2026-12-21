@@ -7,7 +7,7 @@ Bunko's `compile` mode creates a Linux executable containing the application and
 Bunko generally accepts host Bun `>=1.4.2 <1.6`. Compile mode additionally requires the selected compiler to match an authenticated runtime archive; runtime archives are currently pinned to official Bun 1.4.2, 1.4.4, 1.4.5 and 1.5.0. Use one of those exact releases and GnuPG's `gpgv` for compilation. Other accepted host patches require a reviewed runtime pin before compile mode can use them. Linux and macOS build hosts are supported. Network access is needed for uncached base images and authenticated runtime assets. Docker is unnecessary for image construction; running the resulting container locally requires a container runtime.
 
 ```sh
-bunx @sakajunquality/bunko@0.12.13 build examples/compile \
+bunx @sakajunquality/bunko@0.13.0 build examples/compile \
   --platform linux/amd64 \
   --push=false \
   --oci-layout /tmp/bunko-compiled-image \
@@ -50,7 +50,7 @@ Choose `modern` when every machine that runs the image supports AVX2, which hold
 For a registry build, authenticate first and replace the destination with your repository:
 
 ```sh
-bunx @sakajunquality/bunko@0.12.13 build examples/compile \
+bunx @sakajunquality/bunko@0.13.0 build examples/compile \
   --platform linux/amd64,linux/arm64 \
   --repo ghcr.io/YOUR_USER/compiled-example --bare --tag demo
 ```

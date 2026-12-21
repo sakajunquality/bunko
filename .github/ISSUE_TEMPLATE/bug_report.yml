@@ -28,7 +28,7 @@ body:
     attributes:
       label: bunko version
       description: Output of `bunko version`.
-      placeholder: 0.12.13
+      placeholder: 0.13.0
     validations:
       required: true
   - type: input
