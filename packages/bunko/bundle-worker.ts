@@ -50,6 +50,9 @@ export async function guardedBuild(options: WorkerOptions) {
   // Builtins, runtime externals and declared dependencies of a shipped production tree keep a resolvable location in the image.
   const externals = new Set([...options.external, ...(options.dependenciesShipped ? options.dependencies ?? [] : [])]);
   const kept = (specifier: string) => isBuiltin(specifier) || externals.has(specifier.split("/").slice(0, specifier.startsWith("@") ? 2 : 1).join("/"));
+  // Relocation only leaves builtins and runtime externals alone: a shipped production tree does not stop a listed package from moving.
+  const runtimeExternal = new Set(options.external);
+  const unrelocatable = (specifier: string) => isBuiltin(specifier) || runtimeExternal.has(specifier.split("/").slice(0, specifier.startsWith("@") ? 2 : 1).join("/"));
   // Aliased files are ordinary build inputs: they must exist in the snapshot and pass the same load-time validation.
   const aliases = new Map<string, string>();
   for (const [specifier, path] of Object.entries(options.alias ?? {})) {
@@ -101,8 +104,9 @@ export async function guardedBuild(options: WorkerOptions) {
             edits.push({ start: reference.start, end: reference.end, text: `${reference.shorthand ? `${reference.expression}: ` : ""}${JSON.stringify(value)}` });
           }
           const relocatedResolves = new Set<string>();
-          if (relocated.size) for (const call of resolveReferences(code, file, kept, analysis)) {
-            if (!relocated.has(call.specifier.split("/").slice(0, call.specifier.startsWith("@") ? 2 : 1).join("/"))) continue;
+          // Only a single-argument call through a resolver that starts at this module resolves like the lookup below.
+          if (relocated.size) for (const call of resolveReferences(code, file, unrelocatable, analysis)) {
+            if (!call.local || call.argumentCount !== 1 || !relocated.has(call.specifier.split("/").slice(0, call.specifier.startsWith("@") ? 2 : 1).join("/"))) continue;
             let target: string;
             try { target = await realpath(Bun.resolveSync(call.specifier, dirname(path))); } catch { continue; }
             const value = relocate(contained(target).split(sep).join("/"));
@@ -143,8 +147,10 @@ export async function guardedBuild(options: WorkerOptions) {
             await validateInputTsconfig(context, path, seenConfigs);
           }
           if (edits.length) {
+            // An edit inside another replaced expression is dropped: the outer literal already covers it.
+            const outer = edits.sort((a, b) => a.start - b.start || b.end - a.end).filter((edit, index, all) => !all.some((other, at) => at !== index && other.start <= edit.start && edit.end <= other.end && (other.start !== edit.start || other.end !== edit.end || at < index)));
             let rewritten = code;
-            for (const edit of edits.sort((a, b) => b.start - a.start)) rewritten = rewritten.slice(0, edit.start) + edit.text + rewritten.slice(edit.end);
+            for (const edit of outer.sort((a, b) => b.start - a.start)) rewritten = rewritten.slice(0, edit.start) + edit.text + rewritten.slice(edit.end);
             contents = rewritten;
           }
         }

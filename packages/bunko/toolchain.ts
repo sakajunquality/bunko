@@ -125,6 +125,9 @@ export async function shipPackageFiles(packageFiles: Record<string, string[]>, r
     for (const path of paths) {
       const from = join(contextRoot, directory, path);
       if (!await lstat(from).then(() => true, () => false)) throw new Error(`build.packageFiles path ${JSON.stringify(path)} does not exist in ${JSON.stringify(name)}`);
+      // lstat follows links in parent components, so each one is checked before the path is read.
+      const parts = path.split("/");
+      for (let depth = 1; depth < parts.length; depth++) if ((await lstat(join(contextRoot, directory, ...parts.slice(0, depth)))).isSymbolicLink()) throw new Error(`build.packageFiles path ${JSON.stringify(path)} in ${JSON.stringify(name)} contains a symbolic link`);
       await copy(from, join(destination, name, path), name, path);
     }
   }

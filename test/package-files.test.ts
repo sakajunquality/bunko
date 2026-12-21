@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { guardedBuild } from "../packages/bunko/bundle-worker.ts";
+import { resolveReferences } from "../packages/bunko/location-diagnostics.ts";
 import { build as rawBuild } from "../packages/bunko/build.ts";
 import { loadProject } from "../packages/bunko/config.ts";
 import { shipPackageFiles } from "../packages/bunko/toolchain.ts";
@@ -73,6 +74,36 @@ test("a listed package bundled from two installed directories fails", async () =
     packageFiles: ["probe"], packageFilesRoot: "/app/.bunko-packages" });
   expect(result.success).toBe(false);
   expect(result.logs.map((entry) => String(entry.message)).join("\n")).toContain('build.packageFiles: "probe" is bundled from more than one installed directory');
+});
+
+test("resolve references expose the lookup start and the argument count", () => {
+  const code = `const { createRequire } = require("node:module");
+const elsewhere = createRequire("/somewhere/else/index.js");
+const meta = import.meta.require;
+require.resolve("a", { paths: [__dirname] }); elsewhere.resolve("b"); meta.resolve("c"); import.meta.require.resolve("d"); require.resolve("e");
+`;
+  expect(resolveReferences(code, "x.js", () => false).map(({ specifier, local, argumentCount }) => ({ specifier, local, argumentCount }))).toEqual([
+    { specifier: "a", local: true, argumentCount: 2 }, { specifier: "b", local: false, argumentCount: 1 }, { specifier: "c", local: true, argumentCount: 1 },
+    { specifier: "d", local: true, argumentCount: 1 }, { specifier: "e", local: true, argumentCount: 1 }]);
+});
+
+test("only calls that resolve from the calling module are relocated, also when the production tree is shipped", async () => {
+  const root = await fixture();
+  await writeFile(join(root, "package.json"), '{"type":"module"}');
+  await writeFile(join(root, "main.ts"), 'import probe from "probe"; console.log(probe);\n');
+  await isolated(root, "probe", "1.0.0", { "lib/index.js": `const { createRequire } = require("node:module");
+const elsewhere = createRequire("/somewhere/else/index.js");
+const meta = import.meta.require;
+module.exports = [elsewhere.resolve("probe/package.json"), meta.resolve("probe/package.json")];
+` });
+  // The complete production tree is shipped because another package is external; relocation still applies to the listed package.
+  const result = await guardedBuild({ root, contextRoot: root, entrypoint: "main.ts", outdir: join(root, "out"), minify: false, sourcemap: "none", define: {},
+    external: ["kept"], dependencies: ["kept", "probe"], dependenciesShipped: true, packageFiles: ["probe"], packageFilesRoot: "/app/.bunko-packages" });
+  expect(result.logs.map((entry) => String(entry.message))).toEqual([]);
+  const output = await readFile(join(root, "out/main.js"), "utf8");
+  // A createRequire resolver starts elsewhere, so it stays a call; an alias of import.meta.require starts at this module.
+  expect(output).toContain('elsewhere.resolve("probe/package.json")');
+  expect(output).toContain('module.exports = [elsewhere.resolve("probe/package.json"), "/app/.bunko-packages/probe/package.json"]');
 });
 
 async function dataFixture(root: string, packageFiles?: Record<string, unknown>) {
@@ -148,6 +179,9 @@ test("shipped package files are copied as regular files and directories only", a
   expect((await stat(join(out, ".bunko-packages/probe/tool.sh"))).mode & 0o777).toBe(0o755);
   // The reserved directory must not come from Bun's own output.
   await expect(shipPackageFiles({ probe: ["data"] }, { probe: directory }, root, out)).rejects.toThrow("Bun output already contains .bunko-packages");
+  // A link anywhere on a listed path is refused, not only at its end.
+  await symlink("data", join(root, directory, "alias"));
+  await expect(shipPackageFiles({ probe: ["alias/deep/a.txt"] }, { probe: directory }, root, join(root, "through-link"))).rejects.toThrow('build.packageFiles path "alias/deep/a.txt" in "probe" contains a symbolic link');
   await symlink("a.txt", join(root, directory, "data/deep/link.txt"));
   await expect(shipPackageFiles({ probe: ["data"] }, { probe: directory }, root, join(root, "linked"))).rejects.toThrow('build.packageFiles path "data" in "probe" contains a symbolic link');
   for (const recorded of [{ probe: "/abs/node_modules/probe" }, { probe: "node_modules/../../x" }, { probe: "src/probe" }, { probe: 1 }]) await expect(shipPackageFiles({ probe: ["data"] }, recorded, root, join(root, "invalid"))).rejects.toThrow("Invalid relocated package directory");

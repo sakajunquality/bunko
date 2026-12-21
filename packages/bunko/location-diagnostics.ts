@@ -56,7 +56,8 @@ export function moduleLocations(code: string, file: string, analysis?: () => Sou
 const moduleBuiltin = (node: Node | null | undefined) => ["module", "node:module"].includes(stringValue(node) ?? "");
 
 /** A literal resolve call with its source range, which `build.packageFiles` replaces with the relocated path. */
-export interface ResolveReference { start: number; end: number; line: number; column: number; specifier: string }
+/** `local` marks a resolver that starts from the calling module (its own `require` or `import.meta.require`), unlike one made by `createRequire`; `argumentCount` exposes an options argument that changes the lookup. */
+export interface ResolveReference { start: number; end: number; line: number; column: number; specifier: string; local: boolean; argumentCount: number }
 
 /** Literal `require.resolve("<package>")` calls for bare specifiers, through the module's own `require`, one made by node:module's `createRequire`, or Bun's `import.meta.require` (which the bundler's `__require` helper aliases); `kept` names specifiers that still resolve at run time (builtins and runtime externals). Advisory syntax analysis only. */
 export function resolveReferences(code: string, file: string, kept: (specifier: string) => boolean, analysis?: () => SourceFile): ResolveReference[] {
@@ -69,7 +70,7 @@ export function resolveReferences(code: string, file: string, kept: (specifier: 
   // Every role is a lexical binding, not a name: node:module itself, its createRequire, and the resolvers
   // createRequire initialized. A local binding named `require` is the runtime resolver only as one of those.
   type Bindings = Map<Scope, Set<string>>;
-  const factories: Bindings = new Map(), modules: Bindings = new Map(), created: Bindings = new Map();
+  const factories: Bindings = new Map(), modules: Bindings = new Map(), created: Bindings = new Map(), metaAliases: Bindings = new Map();
   const mark = (set: Bindings, node: Node, name: string) => { const scope = binding(node, name); if (scope) (set.get(scope) ?? set.set(scope, new Set()).get(scope)!).add(name); };
   const marked = (set: Bindings, node: Node, name: string) => { const scope = binding(node, name); return scope !== undefined && set.get(scope)?.has(name) === true; };
   /** `require("node:module")` through the module's own, unshadowed require. */
@@ -88,7 +89,7 @@ export function resolveReferences(code: string, file: string, kept: (specifier: 
   /** `import.meta.require`: Bun's module-relative resolver, and what its bundler assigns to `__require` for the bun target. */
   const metaRequire = (node: Node | null | undefined) => { const access = node ? member(node) : undefined; return access?.name === "require" && is(access.base, "MetaProperty") && access.base.meta.name === "import" && access.base.property.name === "meta"; };
   (function collect(node: Node) {
-    if (is(node, "VariableDeclarator") && is(node.id, "Identifier") && metaRequire(node.init)) mark(created, node, node.id.name);
+    if (is(node, "VariableDeclarator") && is(node.id, "Identifier") && metaRequire(node.init)) { mark(created, node, node.id.name); mark(metaAliases, node, node.id.name); }
     if (is(node, "VariableDeclarator") && is(node.id, "Identifier") && is(node.init, "CallExpression")) {
       const callee = node.init.callee, access = member(callee);
       if (is(callee, "Identifier") ? marked(factories, node.init, callee.name) : access?.name === "createRequire" && (is(access.base, "Identifier") ? marked(modules, node.init, access.base.name) : requiresModule(access.base))) mark(created, node, node.id.name);
@@ -102,7 +103,8 @@ export function resolveReferences(code: string, file: string, kept: (specifier: 
       if (access?.name === "resolve" && (is(access.base, "Identifier") || metaRequire(access.base)) && specifier !== undefined && specifier.length <= 512 && /^(?:@[a-zA-Z0-9_.-]+\/)?[a-zA-Z0-9_.-]+(?:\/[^\x00-\x1f\\]*)?$/.test(specifier) && !specifier.startsWith(".") && !kept(specifier)) {
         if (!is(access.base, "Identifier") || (binding(node, access.base.name) ? marked(created, node, access.base.name) : access.base.name === "require")) {
           const point = node.loc!.start;
-          found.push({ start: node.start!, end: node.end!, line: point.line, column: point.column + 1, specifier });
+          const local = !is(access.base, "Identifier") || !binding(node, access.base.name) || marked(metaAliases, node, access.base.name);
+          found.push({ start: node.start!, end: node.end!, line: point.line, column: point.column + 1, specifier, local, argumentCount: node.arguments.length });
         }
       }
     }
