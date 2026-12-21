@@ -145,3 +145,72 @@ test("data inputs cannot escape the context or alias an entrypoint", async () =>
   expect(self.success).toBe(false);
   expect(self.logs.map((entry) => entry.message).join()).toContain("entrypoint cannot also be a data import");
 });
+
+test("data imports may name a file inside an installed package, and rejected ones name the importer and specifier", async () => {
+  const { source } = await fixture();
+  const pkg = join(source, "node_modules/.bun/data-pkg@1.2.3/node_modules/data-pkg");
+  await mkdir(pkg, { recursive: true });
+  await writeFile(join(pkg, "package.json"), '{"name":"data-pkg","version":"1.2.3"}');
+  await writeFile(join(pkg, "notes.txt"), "from the package");
+  await Bun.$`ln -s ./.bun/data-pkg@1.2.3/node_modules/data-pkg ${join(source, "node_modules/data-pkg")}`.quiet();
+  await writeFile(join(source, "src/server.ts"), 'import manifest from "data-pkg/package.json" with { type: "json" }; import notes from "data-pkg/notes.txt" with { type: "text" }; console.log(manifest.version, notes);');
+  const built = await run(source);
+  expect(built.logs.map((entry) => entry.message)).toEqual([]);
+  const output = await readFile(join(source, "out/src/server.js"), "utf8");
+  expect(output).toContain("1.2.3");
+  expect(output).toContain("from the package");
+  // A runtime external keeps its import for the runtime.
+  const external = await guardedBuild({ root: source, contextRoot: source, entrypoint: "src/server.ts", outdir: join(source, "out-external"), external: ["data-pkg"], minify: false, sourcemap: "none", define: {} });
+  expect(external.success).toBe(true);
+  expect(await readFile(join(source, "out-external/src/server.js"), "utf8")).toContain('"data-pkg/package.json"');
+  for (const [specifier, message] of [["data-pkg/missing.json", 'Cannot resolve data import: src/server.ts imports "data-pkg/missing.json" with { type: "json" }'], ["./missing.json", 'Data import does not exist: src/server.ts imports "./missing.json" with { type: "json" }'],
+    ["/etc/hosts", 'Data import attributes require a relative file path or a file inside a package: src/server.ts imports "/etc/hosts" with { type: "json" }'], ["@/data.json", 'Data import attributes require a relative file path or a file inside a package: src/server.ts imports "@/data.json" with { type: "json" }'],
+    ["data-pkg/../other/x.json", 'Data import attributes require a relative file path or a file inside a package: src/server.ts imports "data-pkg/../other/x.json" with { type: "json" }']] as const) {
+    await writeFile(join(source, "src/server.ts"), `import data from ${JSON.stringify(specifier)} with { type: "json" }; console.log(data);`);
+    const failed = await run(source);
+    expect(failed.success).toBe(false);
+    expect(failed.logs.map((entry) => entry.message).join()).toBe(message);
+  }
+});
+
+test("a package data import that the build target resolves to another file fails", async () => {
+  const { source } = await fixture();
+  const pkg = join(source, "node_modules/cond");
+  await mkdir(pkg, { recursive: true });
+  await writeFile(join(pkg, "package.json"), JSON.stringify({ name: "cond", version: "1.0.0", exports: { "./data": { bun: "./bun.txt", default: "./node.txt" }, "./node.txt": "./node.txt" } }));
+  await writeFile(join(pkg, "bun.txt"), "bun"); await writeFile(join(pkg, "node.txt"), "node");
+  await writeFile(join(source, "src/server.ts"), 'import data from "cond/data" with { type: "text" }; console.log(data);');
+  const node = () => guardedBuild({ target: "node", root: source, contextRoot: source, entrypoint: "src/server.ts", outdir: join(source, "out-node"), external: [], minify: false, sourcemap: "none", define: {} });
+  const failed = await node().catch((error: Error) => error);
+  expect(failed instanceof Error ? failed.message : failed.logs.map((entry) => entry.message).join()).toContain('Data import "cond/data" in src/server.ts resolves to a different file for this build target');
+  expect((await run(source)).success).toBe(true);
+  // Registering the file the target selects under another specifier does not make the first import match.
+  await writeFile(join(source, "src/server.ts"), 'import data from "cond/data" with { type: "text" }; import other from "cond/node.txt" with { type: "text" }; console.log(data, other);');
+  const both = await node().catch((error: Error) => error);
+  expect(both instanceof Error ? both.message : both.logs.map((entry) => entry.message).join()).toContain('Data import "cond/data" in src/server.ts resolves to a different file for this build target');
+  await writeFile(join(source, "src/server.ts"), 'import data from "cond/node.txt" with { type: "text" }; console.log(data);');
+  expect((await node()).success).toBe(true);
+});
+
+test("a file that is not JavaScript and is named in require.resolve fails with the caller and the setting that relocates it", async () => {
+  const { source } = await fixture();
+  const pkg = join(source, "node_modules/fonts");
+  await mkdir(join(pkg, "lib"), { recursive: true });
+  await writeFile(join(pkg, "package.json"), '{"name":"fonts","version":"1.0.0","main":"lib/index.js"}');
+  await writeFile(join(pkg, "lib/index.js"), 'exports.font = () => require.resolve("fonts/regular.woff");\n');
+  await writeFile(join(pkg, "regular.woff"), Buffer.from([0x77, 0x4f, 0x46, 0x46, 0, 1, 0, 0, 0xff, 0xfe, 0x28, 0x7b]));
+  await writeFile(join(source, "src/server.ts"), 'import fonts from "fonts"; console.log(fonts.font());');
+  const failed = await run(source);
+  expect(failed.success).toBe(false);
+  expect(failed.logs.map((entry) => entry.message).join()).toBe('node_modules/fonts/regular.woff is not JavaScript, but Bun loads it as a module because node_modules/fonts/lib/index.js:1:22 passes it to require.resolve(). List "fonts" in build.packageFiles with "regular.woff" so the call returns the shipped file, or keep the package in node_modules through bunko.external in bundle mode.');
+  const node = await guardedBuild({ target: "node", root: source, contextRoot: source, entrypoint: "src/server.ts", outdir: join(source, "out-node"), external: [], minify: false, sourcemap: "none", define: {} });
+  expect(node.logs.map((entry) => entry.message).join()).toContain('Keep "fonts" in bunko.external so the file stays in node_modules.');
+  // A relative target names its caller too.
+  await writeFile(join(pkg, "lib/index.js"), '\nexports.font = () => require.resolve("../regular.woff");\n');
+  expect((await run(source)).logs.map((entry) => entry.message).join()).toContain("because node_modules/fonts/lib/index.js:2:22 passes it to require.resolve()");
+  await writeFile(join(pkg, "lib/index.js"), 'exports.font = () => require.resolve("fonts/regular.woff");\n');
+  // Following the advice replaces the call, so Bun no longer loads the file.
+  const relocated = await guardedBuild({ root: source, contextRoot: source, entrypoint: "src/server.ts", outdir: join(source, "out"), external: [], minify: false, sourcemap: "none", define: {}, packageFiles: ["fonts"], packageFilesRoot: "/app/.bunko-packages" });
+  expect(relocated.logs.map((entry) => entry.message)).toEqual([]);
+  expect(await readFile(join(source, "out/src/server.js"), "utf8")).toContain('"/app/.bunko-packages/fonts@1.0.0/regular.woff"');
+});

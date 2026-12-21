@@ -92,7 +92,7 @@ test("opaque dependency loads require an explicit allowance while application lo
   await writeFile(join(f.source, "src/server.ts"), 'import load from "fixture-msg"; console.log(load("node:path").sep);');
   const manifest = JSON.parse(await readFile(join(f.source, "package.json"), "utf8"));
   const options = { path: f.source, baseLayout: base, installCache: f.cache, localCache: false, gitMetadata: false };
-  await expect(build({ ...options, output: join(root, "strict") })).rejects.toThrow("argument is not a string literal");
+  await expect(build({ ...options, output: join(root, "strict") })).rejects.toThrow(/argument is not a string literal \(node_modules\/(?:\.bun\/[^/]+\/node_modules\/)?fixture-msg\/index\.js:1:\d+\)\. A computed require\(\) is resolved at run time.*"allowUnresolved": \[""\]/);
   manifest.bunko.build = { allowUnresolved: [""] };
   await writeFile(join(f.source, "package.json"), JSON.stringify(manifest));
   await build({ ...options, output: join(root, "allowed") });

@@ -24,9 +24,47 @@ function inside(root: string, path: string): boolean {
   return local !== ".." && !local.startsWith("../");
 }
 
-export interface BundleDiagnostic { name: string; message: string; file?: string }
+export interface BundleDiagnostic { name: string; message: string; file?: string; line?: number; column?: number }
 function bundleDiagnostics(value: unknown): BundleDiagnostic[] {
-  return Array.isArray(value) ? value.map((entry) => { const item = object(entry, "Build diagnostic"); return { name: String(item.name ?? ""), message: String(item.message ?? ""), ...(typeof item.file === "string" ? { file: item.file } : {}) }; }) : [];
+  const position = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
+  return Array.isArray(value) ? value.map((entry) => {
+    const item = object(entry, "Build diagnostic"), line = position(item.line), column = position(item.column);
+    return { name: String(item.name ?? ""), message: String(item.message ?? ""), ...(typeof item.file === "string" ? { file: item.file, ...(line ? { line, ...(column ? { column } : {}) } : {}) } : {}) };
+  }) : [];
+}
+
+const computedRequire = "will not be bundled because the argument is not a string literal";
+
+/** A diagnostic's source file relative to the build context, or undefined when it has none or lies outside. */
+async function diagnosticFile(entry: BundleDiagnostic, contextRoot: string): Promise<string | undefined> {
+  if (!entry.file) return undefined;
+  const real = await realpath(contextRoot).catch(() => contextRoot);
+  const local = (isAbsolute(entry.file) ? relative(real, await realpath(entry.file).catch(() => entry.file!)) : entry.file).split(sep).join("/");
+  return local === ".." || local.startsWith("../") || isAbsolute(local) ? undefined : local;
+}
+
+/** Every diagnostic with the place Bun reported it at, unless the message already names that file. */
+export async function describeDiagnostics(diagnostics: BundleDiagnostic[], contextRoot: string): Promise<string> {
+  const parts: string[] = [];
+  for (const entry of diagnostics) {
+    const file = await diagnosticFile(entry, contextRoot);
+    parts.push(file && !entry.message.includes(file) ? `${entry.message} (${file}${entry.line ? `:${entry.line}${entry.column ? `:${entry.column}` : ""}` : ""})` : entry.message);
+  }
+  return parts.join("; ");
+}
+
+/**
+ * bunko bundles with an empty `allowUnresolved` list unless the project sets one, so Bun rejects every `require()` whose
+ * argument it cannot read. Say which settings accept or remove such a call; native packages get `nativeRequireHint` instead.
+ */
+export async function computedRequireHint(diagnostics: BundleDiagnostic[], contextRoot: string, native: ReadonlySet<string> = new Set()): Promise<string | undefined> {
+  let found = false;
+  for (const entry of diagnostics) {
+    if (!entry.message.includes(computedRequire)) continue;
+    const file = await diagnosticFile(entry, contextRoot), owner = file ? locationPackage(file) : undefined;
+    if (!owner || !native.has(owner)) found = true;
+  }
+  return found ? `A computed require() is resolved at run time, so bunko rejects it by default. After checking that what it loads is in the image, allow such calls with "build": {"allowUnresolved": [""]}, or replace the module that makes the call through build.alias` : undefined;
 }
 
 /**
@@ -34,10 +72,9 @@ function bundleDiagnostics(value: unknown): BundleDiagnostic[] {
  * commonly load their platform binary that way. Name such a package and say what the mode allows.
  * A package counts as native when it ships a `.node` file or lists a platform-suffixed optional dependency.
  */
-export async function nativeRequireHint(diagnostics: BundleDiagnostic[], contextRoot: string, mode: Project["mode"], declared: readonly string[] = []): Promise<string | undefined> {
-  const names = new Set<string>();
+export async function nativeRequireHint(diagnostics: BundleDiagnostic[], contextRoot: string, mode: Project["mode"], declared: readonly string[] = [], names = new Set<string>()): Promise<string | undefined> {
   for (const entry of diagnostics) {
-    if (!entry.file || !entry.message.includes("will not be bundled because the argument is not a string literal")) continue;
+    if (!entry.file || !entry.message.includes(computedRequire)) continue;
     const real = await realpath(contextRoot).catch(() => contextRoot);
     const local = (isAbsolute(entry.file) ? relative(real, await realpath(entry.file).catch(() => entry.file!)) : entry.file).split(sep).join("/");
     const name = locationPackage(local);
@@ -222,9 +259,10 @@ export async function bundle(project: Project, toolchain: Toolchain, root: strin
   if (exit !== 0) {
     const errors = Bun.file(join(root, OUTPUT_DIRECTORY, "errors.json"));
     const diagnostics = await errors.exists() ? bundleDiagnostics(await errors.json()) : [];
-    const detail = diagnostics.map((entry) => entry.message).join("; ").slice(0, 8192);
-    const hint = await nativeRequireHint(diagnostics, contextRoot, project.mode, dependencies);
-    throw Object.assign(new Error(`Bun build failed (exit ${exit})${detail ? `: ${detail}` : ""}${hint ? `. ${hint}` : ""}`), { diagnostics });
+    const detail = (await describeDiagnostics(diagnostics, contextRoot)).slice(0, 8192);
+    const native = new Set<string>();
+    const hints = [await nativeRequireHint(diagnostics, contextRoot, project.mode, dependencies, native), await computedRequireHint(diagnostics, contextRoot, native)].filter((hint) => hint !== undefined);
+    throw Object.assign(new Error(`Bun build failed (exit ${exit})${detail ? `: ${detail}` : ""}${hints.map((hint) => `. ${hint}`).join("")}`), { diagnostics });
   }
   if (syntax) {
     const stats = object(JSON.parse(await readFile(join(root, OUTPUT_DIRECTORY, "validation.json"), "utf8")), "Worker validation statistics");
