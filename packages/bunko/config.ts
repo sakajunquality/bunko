@@ -17,6 +17,7 @@ import packageMetadata from "../../package.json";
 import { readFile, realpath, stat, lstat } from "node:fs/promises";
 import { basename, isAbsolute, join, posix, relative, resolve } from "node:path";
 import { object } from "../oci/digest.ts";
+import { isBuiltin } from "node:module";
 import { packageRoot } from "./deps.ts";
 import type { RegistryOptions } from "../oci/registry.ts";
 import type { Platform } from "../oci/types.ts";
@@ -153,7 +154,8 @@ export interface Project {
   assets: string[];
   assetMappings: AssetMapping[];
   /** `trim` and `aot` are present only when enabled, so the application cache key of every other build is unchanged. */
-  build: { allowUnresolved?: string[]; minify: boolean; sourcemap: "none" | "external"; define: Record<string, string>; trim?: true; aot?: true };
+  /** `alias` maps exact module specifiers to project files that the bundler loads in their place. */
+  build: { alias?: Record<string, string>; allowUnresolved?: string[]; minify: boolean; sourcemap: "none" | "external"; define: Record<string, string>; trim?: true; aot?: true };
 }
 
 function knownKeys(value: Record<string, unknown>, allowed: string[], name: string) {
@@ -328,7 +330,7 @@ export async function loadProject(options: BuildOptions, workspace?: Workspace):
   if (mode === "source" && (depsStrategy !== "production" || options.sharedDeps || config.sharedDeps)) throw new Error("Source mode requires production dependencies without sharedDeps");
   const build = config.build === undefined ? {} : object(config.build, "build");
   if (mode === "source" && (Object.keys(build).length || Object.keys(options.define ?? {}).length)) throw new Error("Source mode does not accept bundler build settings or invocation defines");
-  knownKeys(build, ["minify", "sourcemap", "define", "bytecode", "target", "allowUnresolved", "moduleLocations", "packageResolves", "trim", "aot", "aotWarnings"], "build");
+  knownKeys(build, ["minify", "sourcemap", "define", "bytecode", "target", "allowUnresolved", "alias", "moduleLocations", "packageResolves", "trim", "aot", "aotWarnings"], "build");
   const moduleLocations = options.moduleLocations ?? build.moduleLocations ?? "warn";
   if (moduleLocations !== "warn" && moduleLocations !== "error") throw new Error("build.moduleLocations must be warn or error");
   const packageResolves = build.packageResolves ?? "warn";
@@ -337,6 +339,13 @@ export async function loadProject(options: BuildOptions, workspace?: Workspace):
   if (aotWarnings !== "warn" && aotWarnings !== "error" && !(Array.isArray(aotWarnings) && aotWarnings.length > 0 && aotWarnings.length <= 256 && aotWarnings.every((code) => typeof code === "string" && /^TS\d{1,9}$/.test(code)))) throw new Error("build.aotWarnings must be warn, error or a list of compiler codes such as TS100064");
   if (build.aotWarnings !== undefined && !build.aot) throw new Error("build.aotWarnings requires build.aot");
   if (build.allowUnresolved !== undefined && (!Array.isArray(build.allowUnresolved) || !build.allowUnresolved.every((value) => typeof value === "string" && !/[\x00-\x1f]/.test(value)))) throw new Error("build.allowUnresolved must be an array of specifier patterns");
+  const alias = build.alias === undefined ? undefined : stringMap(build.alias, "build.alias");
+  for (const [specifier, path] of Object.entries(alias ?? {})) {
+    // An exact bare specifier: a package or one of its subpaths. Relative, absolute and builtin imports stay with the bundler.
+    if (specifier.length > 512 || !/^(?:@[a-zA-Z0-9_.-]+\/)?[a-zA-Z0-9_.-]+(?:\/[^\x00-\x1f\\]*[^\x00-\x1f\\/])?$/.test(specifier) || specifier.startsWith(".") || isBuiltin(specifier)) throw new Error(`build.alias key ${JSON.stringify(specifier)} must be a package specifier such as "pkg" or "@scope/pkg/file"; builtin, relative and absolute imports cannot be aliased`);
+    if (external.includes(packageRoot(specifier))) throw new Error(`build.alias cannot replace ${JSON.stringify(specifier)}: its package is in bunko.external and stays in node_modules`);
+    if (!path.startsWith("./") || /[\x00-\x1f\\]/.test(path) || path.split("/").some((part, index) => index > 0 && (part === "" || part === "." || part === "..")) || !/\.[cm]?[jt]sx?$/.test(path)) throw new Error(`build.alias value for ${JSON.stringify(specifier)} must be a JavaScript or TypeScript file inside the project, written as "./path/file.js"`);
+  }
   if (build.bytecode !== undefined && build.bytecode !== false) throw new Error("Bytecode is not supported");
   if (build.minify !== undefined && typeof build.minify !== "boolean") throw new Error("build.minify must be boolean");
   if (build.trim !== undefined && typeof build.trim !== "boolean") throw new Error("build.trim must be boolean");
@@ -454,6 +463,6 @@ export async function loadProject(options: BuildOptions, workspace?: Workspace):
     args: strings(config.args, "args"),
     assetMappings: assetMappings(config.assetMappings),
     assets: [...new Set([...strings(config.assets, "assets").map((p) => relativePath(p, "assets pattern")), ...(dataPath ? ["bunkodata"] : [])])],
-    build: { allowUnresolved: build.allowUnresolved as string[] | undefined, minify: build.minify as boolean | undefined ?? true, sourcemap: build.sourcemap as "none" | "external" | undefined ?? "none", define: { ...stringMap(build.define, "build.define"), ...stringMap(options.define, "define") }, ...(build.trim ? { trim: true as const } : {}), ...(build.aot ? { aot: true as const } : {}) },
+    build: { ...(alias && Object.keys(alias).length ? { alias } : {}), allowUnresolved: build.allowUnresolved as string[] | undefined, minify: build.minify as boolean | undefined ?? true, sourcemap: build.sourcemap as "none" | "external" | undefined ?? "none", define: { ...stringMap(build.define, "build.define"), ...stringMap(options.define, "define") }, ...(build.trim ? { trim: true as const } : {}), ...(build.aot ? { aot: true as const } : {}) },
   };
 }
