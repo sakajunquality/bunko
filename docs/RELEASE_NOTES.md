@@ -1,3 +1,13 @@
+# v0.12.13
+
+Builds now report `BUNKO_PACKAGE_RESOLVE` for bundled code that locates a package at run time with a literal `require.resolve("<package>")` or `require.resolve("<package>/<file>")`, in application code or a bundled dependency. A bundled package has no directory in the image, so such a call throws when it is reached, for example `Cannot find package 'google-gax' from '/$bunfs/root/bunko-app'` in compile mode; until now the build and `--verify-deterministic` passed and the failure appeared only when the container ran. The diagnostic is advisory by default, appears in the report under `locations.resolves`, is replayed on application-cache hits, and fails the build with `build.packageResolves: "error"`. Builtins, runtime externals and the declared dependencies of a fully shipped production tree are not reported. See [application compatibility](https://github.com/sakajunquality/bunko/blob/v0.12.13/docs/APPLICATION_COMPATIBILITY.md#module-relative-runtime-files).
+
+With `build.aot`, the warnings of Bun's ahead-of-time compiler are kept with the application output. Every build, including one that reuses cached output, logs one line per warning and a summary such as `AOT compiler warnings (amd64): 27 × TS100058, 1 × TS100064`, and the image report carries them as `aotWarnings`. `build.aotWarnings` accepts `"error"` or a list of compiler codes such as `["TS100064", "TS100096"]` to fail the build on code paths that throw at run time. Bun's per-warning source excerpts are no longer printed, because for a minified bundle each one is the whole program on a single line. See [compiler warnings](https://github.com/sakajunquality/bunko/blob/v0.12.13/docs/COMPILE.md#compiler-warnings).
+
+Two compile-mode errors say how to proceed. Named `entrypoints` in compile mode now suggest the single `"entrypoint"` form, or one target per entrypoint; a native `.node` addon in a compile-mode bundle no longer points at `bunko.external`, which compile mode rejects. The compile guide also states that `build.aot` can make a large server's executable bigger, that its expected benefit is startup time, and that `build.trim` may remove little once `build.aot` is enabled.
+
+This patch changes no persisted format or cache identity. The supported Bun range is unchanged.
+
 # v0.12.12
 
 Compile mode accepts the experimental `build.trim` on a Bun 1.5 or later toolchain. It removes unused Bun and Node.js APIs from the executable and works for every target from any host; for `examples/compile` on linux/arm64 it reduced the compressed application layer from 78.87 MB to 41.97 MB. It is off by default and changes no existing cache key. See [compile mode](https://github.com/sakajunquality/bunko/blob/v0.12.12/docs/COMPILE.md#smaller-executables-experimental).
