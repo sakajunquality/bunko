@@ -2,7 +2,7 @@ import { validateUser } from "../oci/image.ts";
 
 import { readConfigInput, parseConfigInput } from "./config-input.ts";
 import { runtimeKind, nodeMajor, nodePath, nodeArguments } from "./node-runtime.ts";
-import { runtimeLibc, type Libc } from "./libc.ts";
+import { runtimeCpu, runtimeLibc, type Libc, type RuntimeCpu } from "./libc.ts";
 import { assetMode } from "./asset-policy.ts";
 import { localPlatform, platform } from "./platforms.ts";
 export { platform };
@@ -82,6 +82,7 @@ export interface BuildOptions {
   assetCache?: string;
   runtimeInject?: string;
   runtimeLibc?: string;
+  runtimeCpu?: string;
   runtimeKind?: string;
   base?: string;
   baseLayout?: string;
@@ -137,6 +138,8 @@ export interface Project {
   bunPath: string;
   runtimeInject?: "release";
   runtimeLibc: Libc;
+  /** x64 release build for compile mode and runtime injection; arm64 targets ignore it. */
+  runtimeCpu: RuntimeCpu;
   runtimeKind?: "node";
   nodeVersion?: string;
   user?: string;
@@ -284,7 +287,7 @@ export async function loadProject(options: BuildOptions, workspace?: Workspace):
   const replaced = [
     ...(options.mode !== undefined ? ["mode"] : []), ...(options.base !== undefined || options.baseLayout !== undefined || process.env.BUNKO_DEFAULT_BASE !== undefined ? ["base"] : []),
     ...(options.platform !== undefined || process.env.BUNKO_DEFAULT_PLATFORMS !== undefined ? ["platforms"] : []), ...(options.imageUser !== undefined ? ["user"] : []),
-    ...(options.runtimeKind !== undefined ? ["runtime.kind"] : []), ...(options.runtimeLibc !== undefined ? ["runtime.libc"] : []), ...(options.runtimeArgs !== undefined ? ["runtime.args"] : []), ...(options.runtimeInject !== undefined ? ["runtime.inject"] : []),
+    ...(options.runtimeKind !== undefined ? ["runtime.kind"] : []), ...(options.runtimeLibc !== undefined ? ["runtime.libc"] : []), ...(options.runtimeCpu !== undefined ? ["runtime.cpu"] : []), ...(options.runtimeArgs !== undefined ? ["runtime.args"] : []), ...(options.runtimeInject !== undefined ? ["runtime.inject"] : []),
     ...(options.depsStrategy !== undefined ? ["deps.strategy"] : []), ...(options.depsSource !== undefined ? ["depsSource"] : []), ...(options.moduleLocations !== undefined ? ["build.moduleLocations"] : []),
     ...Object.keys(options.define ?? {}).map((name) => `build.define.${name}`),
     ...Object.keys(options.imageLabels ?? {}).map((name) => `labels.${name}`), ...Object.keys(options.imageAnnotations ?? {}).map((name) => `annotations.${name}`),
@@ -346,7 +349,7 @@ export async function loadProject(options: BuildOptions, workspace?: Workspace):
   if (build.sourcemap !== undefined && !["none", "external"].includes(String(build.sourcemap))) throw new Error("Supported sourcemaps: none, external");
   if (mode === "compile" && build.sourcemap && build.sourcemap !== "none") throw new Error("Compile mode does not support external sourcemaps");
   const runtime = config.runtime === undefined ? {} : object(config.runtime, "runtime");
-  knownKeys(runtime, ["caCertificates", "systemCaTrust", "args", "bunPath", "libc", "inject", "kind", "node", "nodePath"], "runtime");
+  knownKeys(runtime, ["caCertificates", "systemCaTrust", "args", "bunPath", "libc", "cpu", "inject", "kind", "node", "nodePath"], "runtime");
   const kind = runtimeKind(options.runtimeKind ?? runtime.kind);
   if (build.target !== undefined && build.target !== kind) throw new Error("build.target must match runtime.kind");
   if (kind === "node" && (mode === "compile" || options.runtimeInject || runtime.inject || runtime.bunPath !== undefined)) throw new Error("Node runtime does not support compile, runtime injection or runtime.bunPath");
@@ -363,6 +366,9 @@ export async function loadProject(options: BuildOptions, workspace?: Workspace):
   if (runtimeInject && mode === "compile") throw new Error("Runtime injection requires bundle mode or source mode");
   if (runtimeInject && !(options.base ?? process.env.BUNKO_DEFAULT_BASE ?? config.base) && !options.baseLayout) throw new Error("Runtime injection requires an explicit base or base layout");
   const libc = runtimeLibc(options.runtimeLibc ?? runtime.libc);
+  const cpu = runtimeCpu(options.runtimeCpu ?? runtime.cpu);
+  // The setting selects a verified release archive, so it means nothing where bunko supplies no runtime.
+  if ((options.runtimeCpu ?? runtime.cpu) !== undefined && mode !== "compile" && !runtimeInject) throw new Error("runtime.cpu requires compile mode or runtime injection; other builds run the base image's Bun");
   const env = stringMap(config.env, "env");
   if (!Object.keys(env).every((key) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(key))) throw new Error("Invalid environment variable name");
   const labels = { ...stringMap(config.labels, "labels"), ...stringMap(options.imageLabels, "image labels") };
@@ -447,7 +453,7 @@ export async function loadProject(options: BuildOptions, workspace?: Workspace):
     base: options.base ?? process.env.BUNKO_DEFAULT_BASE ?? optionalString(config.base, "base"),
     workdir, dataPath, annotations,
     ...(kind === "node" ? { runtimeKind: "node" as const, nodeVersion } : {}),
-    runtimeLibc: libc,
+    runtimeLibc: libc, runtimeCpu: cpu,
     runtimeInject: runtimeInject as "release" | undefined,
     bunPath: runtimePath,
     user: validateUser(optionalString(options.imageUser, "image user") ?? optionalString(config.user, "user")), env, labels, ports,

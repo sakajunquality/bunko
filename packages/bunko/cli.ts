@@ -117,6 +117,7 @@ Options:
   --run                  Execute check-base runtime validation through Docker
   --runtime-kind <bun|node>   Select output runtime (build toolchain remains Bun)
   --runtime-libc <glibc|musl>  Select runtime libc (default glibc)
+  --runtime-cpu <baseline|modern>  x64 release build for compile mode and runtime injection (default baseline; modern requires AVX2)
   --runtime-inject release  Inject a signed official Bun release (requires explicit base and gpgv)
   --runtime-cache <dir>    Verified Bun release download cache
   --runtime-path <path>  Runtime path checked by check-base
@@ -326,7 +327,7 @@ export async function main(argv: string[]): Promise<number> {
       "keep-bytes": { type: "string" },
       "keep-current": { type: "boolean" },
       "install-cache": { type: "string" }, "asset-cache": { type: "string" },
-      "runtime-kind": { type: "string" }, "runtime-libc": { type: "string" }, "runtime-inject": { type: "string" }, "runtime-cache": { type: "string" },
+      "runtime-kind": { type: "string" }, "runtime-libc": { type: "string" }, "runtime-cpu": { type: "string" }, "runtime-inject": { type: "string" }, "runtime-cache": { type: "string" },
       top: { type: "string" },
       json: { type: "boolean" },
       "insecure-registry": { type: "string", multiple: true },
@@ -536,7 +537,7 @@ export async function main(argv: string[]): Promise<number> {
       kind: values.kind ? values["kind-cluster"] ?? process.env.KIND_CLUSTER_NAME ?? "kind" : undefined,
       cacheDir: values["cache-dir"], cacheRepo: values["cache-repo"], cacheFrom: values["cache-from"], cacheTo: values["cache-to"], cacheWrite: values["cache-write"], cacheExportError: values["cache-export-error"] as "warn" | "fail" | undefined,
       localCache: values.cache && values["local-cache"], registryCache: values.cache && (values.offline && !supplied("registry-cache") ? false : values["registry-cache"]),
-      installCache: values["install-cache"], assetCache: values["asset-cache"], runtimeKind: values["runtime-kind"], runtimeLibc: values["runtime-libc"], runtimeInject: values["runtime-inject"], runtimeCache: values["runtime-cache"], registry: registry, dryRun: values["dry-run"],
+      installCache: values["install-cache"], assetCache: values["asset-cache"], runtimeKind: values["runtime-kind"], runtimeLibc: values["runtime-libc"], runtimeCpu: values["runtime-cpu"], runtimeInject: values["runtime-inject"], runtimeCache: values["runtime-cache"], registry: registry, dryRun: values["dry-run"],
       path, output: values["oci-layout"], base: values.base,
       baseLayout: values["base-layout"], platform: values.platform,
       bunPath: values["bun-path"], report: values.report,

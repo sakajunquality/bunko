@@ -7,6 +7,15 @@ export function runtimeLibc(value: unknown): Libc {
   if (value !== "glibc" && value !== "musl") throw new Error("runtime.libc must be glibc or musl");
   return value;
 }
+/** x64 release build: `baseline` runs on any x86-64 CPU, `modern` requires AVX2 (Bun's default x64 release). arm64 has one build. */
+export type RuntimeCpu = "baseline" | "modern";
+export function runtimeCpu(value: unknown): RuntimeCpu {
+  if (value === undefined) return "baseline";
+  if (value !== "baseline" && value !== "modern") throw new Error("runtime.cpu must be baseline or modern");
+  return value;
+}
+/** Release CPU label recorded in runtime metadata; matches the asset name's CPU segment. */
+export function runtimeCpuLabel(platform: Platform, cpu: RuntimeCpu): string { return platform.architecture === "amd64" ? cpu === "modern" ? "x64" : "x64-baseline" : "aarch64"; }
 export function libcLoader(libc: Libc, platform: Platform): string {
   return libc === "musl" ? `/lib/ld-musl-${platform.architecture === "amd64" ? "x86_64" : "aarch64"}.so.1`
     : platform.architecture === "amd64" ? "/lib64/ld-linux-x86-64.so.2" : "/lib/ld-linux-aarch64.so.1";

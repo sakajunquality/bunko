@@ -46,7 +46,7 @@ bunko check-base --base oven/bun:1.4.5-distroless --platform linux/amd64,linux/a
 bunko check-base --base oven/bun:1.4.5-distroless --platform linux/amd64,linux/arm64 --run
 ```
 
-Compile mode bundles and validates inputs first, then creates a Linux executable with the selected Bun toolchain. amd64 uses the baseline CPU target. Runtime externals, native addons, bytecode, and external sourcemaps are not supported in compile mode. The base must still provide compatible system libraries. The default base remains the Bun distroless image; compile does not imply a static executable or scratch compatibility. `--verify-deterministic` compares independent compiled outputs.
+Compile mode bundles and validates inputs first, then creates a Linux executable with the selected Bun toolchain. amd64 uses the baseline CPU target unless `runtime.cpu: "modern"` selects the AVX2 build. Runtime externals, native addons, bytecode, and external sourcemaps are not supported in compile mode. The base must still provide compatible system libraries. The default base remains the Bun distroless image; compile does not imply a static executable or scratch compatibility. `--verify-deterministic` compares independent compiled outputs.
 
 Base checks validate OCI platform/config metadata without Docker. `--run` additionally requires Docker and verifies the exact Bun revision in a pinned base, with networking disabled, a read-only filesystem, a nonroot user, and dropped capabilities. It does not prove compatibility with every application or native shared library. `--runtime-path` selects the Bun executable inside the base.
 

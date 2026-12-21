@@ -2,7 +2,7 @@ import { cleanupAfterTasks } from "../runtime/invocation.ts";
 import { runWithDeadline } from "../runtime/invocation.ts";
 import { invocationSignal, throwIfCancelled, pause } from "../runtime/invocation.ts";
 import { spawn, mkdtemp } from "../runtime/invocation.ts";
-import { libcLoader, runtimeLibc, type Libc } from "./libc.ts";
+import { libcLoader, runtimeCpu, runtimeCpuLabel, runtimeLibc, type Libc, type RuntimeCpu } from "./libc.ts";
 import { runtimePins } from "./runtime-pins.ts";
 import { canonicalOutput } from "../oci/layout.ts";
 import { constants } from "node:fs";
@@ -26,11 +26,11 @@ export interface InjectedRuntime {
   asset: string; libc: Libc; cpu: string; path: string;
   interpreter: string; needed: string[]; glibcSymbols: string[];
 }
-export function runtimeAsset(toolchain: Toolchain, platform: Platform, libc: Libc = "glibc") {
+export function runtimeAsset(toolchain: Toolchain, platform: Platform, libc: Libc = "glibc", cpu: RuntimeCpu = "baseline") {
   if (!Object.hasOwn(runtimePins, toolchain.version) || !/^[a-f0-9]{7,40}$/.test(toolchain.revision)) throw new Error(`Verified runtime selection supports official Bun releases: ${Object.keys(runtimePins).join(", ")}`);
   if (platform.os !== "linux" || !["amd64", "arm64"].includes(platform.architecture)) throw new Error("Unsupported verified runtime platform");
   const selected = runtimeLibc(libc);
-  const asset = `bun-linux-${platform.architecture === "amd64" ? selected === "musl" ? "x64-musl-baseline" : "x64-baseline" : selected === "musl" ? "aarch64-musl" : "aarch64"}`;
+  const asset = `bun-linux-${platform.architecture === "amd64" ? `x64${selected === "musl" ? "-musl" : ""}${runtimeCpu(cpu) === "modern" ? "" : "-baseline"}` : selected === "musl" ? "aarch64-musl" : "aarch64"}`;
   if (!runtimePins[toolchain.version]?.[asset]) throw new Error("No verified runtime artifact for selected version, platform and libc");
   return asset;
 }
@@ -184,10 +184,10 @@ export function runtimeELF(bytes: Buffer, platform: Platform, libc: Libc = "glib
   return { interpreter, needed, glibcSymbols };
 }
 
-export async function downloadRuntime(toolchain: Toolchain, platform: Platform, options: { destination: string; libc?: Libc; cache?: string | false; offline?: boolean; fetcher?: Fetcher; log?: (message: string) => void }) {
+export async function downloadRuntime(toolchain: Toolchain, platform: Platform, options: { destination: string; libc?: Libc; cpu?: RuntimeCpu; cache?: string | false; offline?: boolean; fetcher?: Fetcher; log?: (message: string) => void }) {
   if (!Bun.which("gpgv")) throw new Error("Verified runtime selection requires gpgv (install GnuPG); unsigned verification is not supported");
   const libc = runtimeLibc(options.libc);
-  const asset = runtimeAsset(toolchain, platform, libc), base = `https://github.com/oven-sh/bun/releases/download/bun-v${toolchain.version}`;
+  const cpu = runtimeCpu(options.cpu), asset = runtimeAsset(toolchain, platform, libc, cpu), base = `https://github.com/oven-sh/bun/releases/download/bun-v${toolchain.version}`;
   const ephemeral = options.cache === false ? await mkdtemp(join(tmpdir(), "bunko-runtime-cache-")) : undefined;
   const cache = ephemeral ?? await runtimeCachePath(typeof options.cache === "string" ? options.cache : undefined);
   try {
@@ -229,7 +229,7 @@ export async function downloadRuntime(toolchain: Toolchain, platform: Platform, 
       // Actual --revision execution is deliberately left to check-base --run.
       const revision = releaseRevision(executable, toolchain);
       await writeFile(options.destination, executable, { mode: 0o600, flag: "wx" });
-      return { executable: { source: options.destination, size: executable.length }, metadata: { source: "github-release", version: toolchain.version, expectedRevision: toolchain.revision, releaseRevision: revision, revisionVerified: false, checksumDocumentDigest, noticeDigest: sha256(Buffer.from(runtimeNotices[toolchain.version]!)), archiveDigest: digest, executableDigest: sha256(executable), url: `${base}/${asset}.zip`, signer: runtimeSigner, policy: runtimePolicy, asset, libc, cpu: platform.architecture === "amd64" ? "x64-baseline" : "aarch64", path: "/usr/local/bin/bun", ...elf } satisfies InjectedRuntime };
+      return { executable: { source: options.destination, size: executable.length }, metadata: { source: "github-release", version: toolchain.version, expectedRevision: toolchain.revision, releaseRevision: revision, revisionVerified: false, checksumDocumentDigest, noticeDigest: sha256(Buffer.from(runtimeNotices[toolchain.version]!)), archiveDigest: digest, executableDigest: sha256(executable), url: `${base}/${asset}.zip`, signer: runtimeSigner, policy: runtimePolicy, asset, libc, cpu: runtimeCpuLabel(platform, cpu), path: "/usr/local/bin/bun", ...elf } satisfies InjectedRuntime };
     }, () => true, 35 * 60_000);
   } finally { if (ephemeral) await cleanupAfterTasks(() => rm(ephemeral, { recursive: true, force: true })); }
 }
