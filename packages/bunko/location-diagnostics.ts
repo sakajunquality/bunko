@@ -50,7 +50,8 @@ export function packageResolves(code: string, file: string, kept: (specifier: st
   // Escaped identifiers also need parsing, even when their spelling hides the call.
   if (!/resolve|\\/.test(code)) return [];
   const source = analysis?.() ?? parseSource(code, file);
-  const { scopes } = lexicalScopes(source, false);
+  // Class heritage expressions are visited below, so they need their scopes too.
+  const { scopes } = lexicalScopes(source);
   const binding = (node: Node, name: string) => { for (let s: Scope | undefined = scopes.get(node); s; s = s.parent) if (s.names.has(name)) return s; };
   // Every role is a lexical binding, not a name: node:module itself, its createRequire, and the resolvers
   // createRequire initialized. A local binding named `require` is the runtime resolver only as one of those.
