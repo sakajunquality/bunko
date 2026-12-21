@@ -37,7 +37,7 @@ Packaging verifies checksums before executing the CLI version check. Checksums a
 
 An npm account controlling the `sakajunquality` scope is required. Complete login and any email/2FA prompts directly with npm; do not put passwords, one-time codes or access tokens in repository files or review comments.
 
-For a new package, establish its ownership with an authenticated first publication of the reviewed tarball if npm requires that before exposing package settings. Use `--access public --tag next --ignore-scripts` for the initial RC. A local bootstrap publication does not have GitHub Actions npm provenance; record that distinction and verify the published tarball separately. Do not publish an empty placeholder version merely to reserve the name.
+For a new package, establish its ownership with an authenticated first publication of the reviewed tarball if npm requires that before exposing package settings. Use `--access public --tag next --ignore-scripts` for an initial prerelease. A local bootstrap publication does not have GitHub Actions npm provenance; record that distinction and verify the published tarball separately. Do not publish an empty placeholder version merely to reserve the name.
 
 Then configure the npm package's **Trusted Publisher** for:
 

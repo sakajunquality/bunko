@@ -304,15 +304,15 @@ Reserved destinations, collision rules, mode handling and system font validation
 
 ## Build telemetry
 
-`--otel` explicitly enables bounded OTLP/HTTP JSON metrics and traces for build, resolve and apply. Standard OTel variables alone never enable transmission. Stage boundaries are shared with progress events and local report timings; target identities are replaced with invocation-local numbers in exported traces. Supported configuration, signal definitions, privacy limits, export deadlines and Collector interoperability are defined in [TELEMETRY.md](TELEMETRY.md). This feature is included starting with rc.3.
+`--otel` explicitly enables bounded OTLP/HTTP JSON metrics and traces for build, resolve and apply. Standard OTel variables alone never enable transmission. Stage boundaries are shared with progress events and local report timings; target identities are replaced with invocation-local numbers in exported traces. Supported configuration, signal definitions, privacy limits, export deadlines and Collector interoperability are defined in [TELEMETRY.md](TELEMETRY.md).
 
 ### Compile output boundary
 
 Compile mode currently accepts a single emitted JavaScript server entrypoint. Literal dynamic imports that Bun includes in that output are supported. Builds that emit additional files, including HTML routes, browser JavaScript and CSS, fail before compilation with `Compile mode requires a single JavaScript output`. Use bundle mode for those applications. This avoids deleting assets that the recompiled server still references; compile mode does not yet compile HTML routes directly from source. External sourcemaps remain unsupported in compile mode.
 
-## Additions in rc.4
+## Source mode, shared configuration and offline builds
 
-The current source contract additionally includes [source-preserving packaging](SOURCE_MODE.md), [explicit workspace defaults, local toolchain requirements, runtime arguments, asset exclusions/modes and application CA certificates](CONFIGURATION.md), and [prepared base layouts with bounded offline builds](OFFLINE.md). These focused specifications define the corresponding configuration and validation boundaries. The immutable rc.3 release does not include these additions.
+The current source contract additionally includes [source-preserving packaging](SOURCE_MODE.md), [explicit workspace defaults, local toolchain requirements, runtime arguments, asset exclusions/modes and application CA certificates](CONFIGURATION.md), and [prepared base layouts with bounded offline builds](OFFLINE.md). These focused specifications define the corresponding configuration and validation boundaries.
 
 Source mode preserves the sanitized source tree and the production dependency topology, supports computed runtime imports, and invokes Bun with `--no-install`. It rejects bundler options, invocation defines, closure and shared dependency strategies. Runtime argument arrays precede the source entrypoint; compiled applications embed the execution-only runtime option subset and keep ordinary application arguments separate (see COMPILE.md).
 
@@ -326,7 +326,7 @@ This serialization change uses `tar-gzip-v4` cache identities; previous layer ca
 
 ### Base filesystem compatibility
 
-Changes after rc.4 require the application workdir to be absent or an empty directory in the base. Symlink/non-directory ancestors and any existing descendants are rejected before runtime downloads or dependency installation. Choose a clean runtime base or a different empty workdir; Bunko does not remove earlier application files with whiteouts or infer which base files are safe to inherit. Files elsewhere in the base remain part of the image.
+The application workdir must be absent or an empty directory in the base. Symlink/non-directory ancestors and any existing descendants are rejected before runtime downloads or dependency installation. Choose a clean runtime base or a different empty workdir; Bunko does not remove earlier application files with whiteouts or infer which base files are safe to inherit. Files elsewhere in the base remain part of the image.
 
 All generated asset destinations are checked against base entry types and parent links, including directories implied by descendant tar entries. Explicit regular-file replacements at asset destinations remain supported; directory/file replacement and writes through base symlinks are rejected. Generated-layer collision checks remain separate.
 

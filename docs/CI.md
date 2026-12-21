@@ -1,6 +1,6 @@
 # Building in CI
 
-Install bunko with the [Marketplace setup Action](https://github.com/marketplace/actions/setup-bunko), configure registry authentication explicitly, then run the build Action. The build Action lives at `sakajunquality/bunko/build`; pin each Action to a reviewed commit in its own repository. The immutable rc.3 tag includes the setup Action but predates the build Action.
+Install bunko with the [Marketplace setup Action](https://github.com/marketplace/actions/setup-bunko), configure registry authentication explicitly, then run the build Action. The build Action lives at `sakajunquality/bunko/build`; pin each Action to a reviewed commit in its own repository.
 
 ```yaml
 permissions:
@@ -115,14 +115,14 @@ Two limits are worth knowing before relying on the default key. `hashFiles` only
 
 ## Invocation constants
 
-rc.4 and later accept repeatable `--define KEY=VALUE` on build, resolve, apply, check-config and doctor. CLI values override the matching `bunko.build.define` entries for this invocation; other configured entries remain in effect. In a workspace, invocation defines apply to every selected target. Each key must be an identifier or dotted key and each value must be explicit. Duplicate CLI keys and shorthand environment lookups are rejected.
+`--define KEY=VALUE` is repeatable on build, resolve, apply, check-config and doctor. CLI values override the matching `bunko.build.define` entries for this invocation; other configured entries remain in effect. In a workspace, invocation defines apply to every selected target. Each key must be an identifier or dotted key and each value must be explicit. Duplicate CLI keys and shorthand environment lookups are rejected.
 
 ```sh
 bunko build . --define 'BUILD_VERSION="1.2.3"' \
   --define 'process.env.FEATURE_ENABLED=true' --repo registry.example/team
 ```
 
-Values use Bun's define expression syntax; quote strings as JavaScript literals and quote the whole argument for your shell. Effective values enter application cache keys and change the embedded application. Reports and telemetry do not include a define-value field; offline diagnostics list only keys. Defines are not a secret channel: their values are intentionally embedded in artifacts and build diagnostics may describe invalid expressions. Keep runtime secrets in runtime configuration instead. The immutable rc.3 CLI does not include this option.
+Values use Bun's define expression syntax; quote strings as JavaScript literals and quote the whole argument for your shell. Effective values enter application cache keys and change the embedded application. Reports and telemetry do not include a define-value field; offline diagnostics list only keys. Defines are not a secret channel: their values are intentionally embedded in artifacts and build diagnostics may describe invalid expressions. Keep runtime secrets in runtime configuration instead.
 
 
 The CLI container publication workflow builds the amd64/arm64 index once and pushes it by digest without a version tag. It pulls that candidate for both platform smoke tests, verifies the generated applications, and verifies the index provenance before promoting the exact index bytes to the release tag. BuildKit SBOM/provenance descriptors remain in the index. A failed candidate can leave untagged registry content until an operator or registry retention policy removes it; automatic garbage collection is not assumed. A failed candidate does not publish a release tag.

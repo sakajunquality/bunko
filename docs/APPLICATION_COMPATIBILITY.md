@@ -1,7 +1,5 @@
 # Application compatibility
 
-Workspace catalogs, named entries, asset mappings and native-addon pruning were introduced in v0.1.0-rc.1. Module-location diagnostics and signed runtime injection are included in v0.1.0-rc.2. Earlier release assets remain immutable.
-
 ## Workspaces and catalogs
 
 Use an explicit target for mixed workspaces containing servers, mobile clients, and tooling. A native mobile client is not a Bun server image target. Workspace declarations accept an array or an object with `packages`, `catalog`, and `catalogs`. Catalogs may alternatively live at the manifest root. Do not declare the same catalog field in both locations.
@@ -158,11 +156,11 @@ Removing an instance from the closure is only safe when nothing loads it at runt
 
 Generic fixtures cover catalog frozen installs, pre-execution macro rejection, copy-only assets, imported sibling configuration, data loaders, script-free allowances, unresolved imports, and label inheritance. The CI matrix includes Bun 1.3.13 and 1.4.2 on Linux and macOS. The distributed CLI smoke test runs outside the checkout without external npm dependencies.
 
-[PR #27](https://github.com/sakajunquality/bunko/pull/27) reports Temporal workflow completion and Snowflake minicore loading on amd64/arm64 at a source checkpoint. Those author-reported checks do not certify the exact released RC or complete application behavior.
+[PR #27](https://github.com/sakajunquality/bunko/pull/27) reports Temporal workflow completion and Snowflake minicore loading on amd64/arm64 at a source checkpoint. Those author-reported checks do not certify a released version or complete application behavior.
 
 Private application compatibility is not established by these fixtures. Complete HTTP behavior, native functionality, database operations, runtime files, and both target Linux architectures still need workload validation. Use independently authored fixtures in public CI; do not copy private application code or configuration.
 
-Subsequent work includes workload validation and evaluation of source-preserving mode. Opt-in [runtime injection](RUNTIME_INJECTION.md) is included in rc.2, with signed release verification and composed-image checks. It does not preserve source locations or install addon libraries. Database migrations should run as explicit one-off operations, not implicitly on every HTTP startup.
+Workload validation is ongoing. [Source mode](SOURCE_MODE.md) is available when an application depends on its source layout. Opt-in [runtime injection](RUNTIME_INJECTION.md) uses signed release verification and composed-image checks; it does not preserve source locations or install addon libraries. Database migrations should run as explicit one-off operations, not implicitly on every HTTP startup.
 
 
 ## Multiple entrypoints in one image
