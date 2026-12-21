@@ -72,7 +72,7 @@ export async function bundle(project: Project, toolchain: Toolchain, root: strin
   await writeFile(worker, await workerCode(), { mode: 0o600 });
   const manifest = object(JSON.parse(project.manifestText), "package.json");
   const dependencies = [...new Set(["dependencies", "optionalDependencies", "peerDependencies"].flatMap((field) => Object.keys(object(manifest[field] ?? {}, field))))].sort();
-  await writeFile(settings, JSON.stringify({ target: project.runtimeKind, root, contextRoot, outdir, entrypoint: project.entrypoint, entrypoints: project.entrypoints, external: project.external, minify: project.build.minify, sourcemap: project.build.sourcemap, define: project.build.define, allowUnresolved: project.build.allowUnresolved, dependencies, dependenciesShipped: project.depsStrategy === "production" && project.external.length > 0 }), { mode: 0o600 });
+  await writeFile(settings, JSON.stringify({ target: project.runtimeKind, root, contextRoot, outdir, entrypoint: project.entrypoint, entrypoints: project.entrypoints, external: project.external, minify: project.build.minify, sourcemap: project.build.sourcemap, define: project.build.define, allowUnresolved: project.build.allowUnresolved, alias: project.build.alias, dependencies, dependenciesShipped: project.depsStrategy === "production" && project.external.length > 0 }), { mode: 0o600 });
   await writeFile(join(root, OUTPUT_DIRECTORY, "bunfig.toml"), "");
   const args = [toolchain.path, "--no-env-file", `--config=${OUTPUT_DIRECTORY}/bunfig.toml`, worker, settings];
   await rm(join(root, OUTPUT_DIRECTORY, "errors.json"), { force: true });
@@ -124,7 +124,7 @@ export async function bundle(project: Project, toolchain: Toolchain, root: strin
     const full = resolve(outdir, path);
     if (relative(outdir, full).startsWith("..")) throw new Error("Bun output escaped the output directory");
     // Compile mode rejects runtime externals, so the bundle-mode advice would be a dead end there.
-    if (path.endsWith(".node")) throw new Error(project.mode === "compile" ? `Compile mode cannot package the native addon ${path}; use bundle mode with the package in bunko.external, or remove the import from the compiled entrypoint` : "Native modules must be declared in bunko.external");
+    if (path.endsWith(".node")) throw new Error(project.mode === "compile" ? `Compile mode cannot package the native addon ${path}; use bundle mode with the package in bunko.external, remove the import from the compiled entrypoint, or replace the package with a stub through build.alias` : "Native modules must be declared in bunko.external");
     const output = object(value, "Bun output");
     if (Array.isArray(output.imports)) {
       for (const value of output.imports) {

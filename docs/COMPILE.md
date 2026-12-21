@@ -57,6 +57,26 @@ bunx @sakajunquality/bunko@0.12.13 build examples/compile \
 
 Each platform receives its own executable. Test each image on the intended architecture. See [Bun compatibility](COMPATIBILITY.md) for runtime verification and [Alpine/musl](MUSL.md) for base requirements. Bunko does not install OS packages into a base.
 
+## Stubbing modules that compile mode cannot carry
+
+An existing server often imports a native addon or a development-only package on a path that production never takes, and that import alone stops a compile-mode build. `build.alias` replaces such a module with a file of your own while bundling, so no separate pre-bundling step is needed:
+
+```json
+{
+  "bunko": {
+    "mode": "compile",
+    "build": { "alias": { "@napi-rs/canvas": "./stubs/throw.js", "vite": "./stubs/throw.js" } }
+  }
+}
+```
+
+```js
+// stubs/throw.js
+throw new Error("This module is not available in the compiled image");
+```
+
+Each key is one exact specifier; add an entry per subpath that is imported. The stub runs only when its import is reached, so a lazily imported module fails at that call instead of at startup. This is a way to get a build working while the affected code moves elsewhere, not a compatibility guarantee: bunko does not check that the replaced module is unused. See [SPEC](SPEC.md) for the accepted keys and values.
+
 ## Assets and Bun's single-file features
 
 Declared `assets` and `assetMappings` can add runtime files to the image. In the example, `Bun.file("data/message.txt")` reads a real file relative to the image working directory. The file is packaged alongside the executable; it is not embedded by the `assets` setting. Generate frontend output or other data before invoking bunko. See [asset configuration](CONFIGURATION.md#asset-exclusions-and-permissions) for exclusions, permissions, contexts, image sources, and verified URL sources.
