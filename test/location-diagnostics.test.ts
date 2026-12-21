@@ -43,6 +43,10 @@ test("flagged dependency packages are derived from the final node_modules segmen
   expect(locationHint(packages.slice(0, 1))).toBe('Add "@google-cloud/spanner" to bunko.external so it stays in node_modules with its module-relative files');
   expect(locationHint(locationPackages(["a", "b"], ["a", "b"], []))).toBe('Add "a", "b" to bunko.external so they stay in node_modules with their module-relative files');
   expect(locationHint([])).toBeUndefined(); expect(locationHint(undefined)).toBeUndefined();
+  // Compile mode rejects bunko.external, so its advice names assets or another mode.
+  expect(locationHint(packages.slice(0, 1), true)).toBe('"@google-cloud/spanner" reads files relative to its own location, and a compiled executable has no node_modules to keep it in (compile mode rejects bunko.external). Ship the files with bunko.assets or bunko.assetMappings and read them from that path, or build this application in bundle or source mode');
+  expect(locationHint(packages, true)).toStartWith('"@google-cloud/spanner", "orphan" read files relative to their own location (@grpc/grpc-js, google-gax reached through @google-cloud/spanner), and a compiled executable');
+  expect(locationHint(packages, true)).not.toContain("Add "); expect(locationHint([], true)).toBeUndefined();
   const valid = { total: 0, warnings: [], packages };
   expect(validateLocations(valid)).toBe(valid);
   for (const bad of [[packages[1], packages[0]], [{ ...packages[0], via: ["hono"] }], [{ ...packages[0], name: "../x" }], [{ ...packages[1], via: ["b", "a"] }], [{ name: "x", declared: false }], packages[0]]) expect(() => validateLocations({ total: 0, warnings: [], packages: bad })).toThrow();
@@ -189,6 +193,8 @@ test("package-resolve analysis reports literal require.resolve calls for package
   expect(packageResolves('const { createRequire: make } = require("module"); const one = make(__filename), two = require("node:module").createRequire(__filename); one.resolve("a"); two.resolve("b");', "x.cjs", kept).map((w) => w.specifier)).toEqual(["a", "b"]);
   // A resolver is a binding, not a name: a shadowing parameter and an unrelated createRequire are not resolvers.
   expect(packageResolves('import { createRequire } from "node:module"; const req = createRequire(import.meta.url); function f(req) { return req.resolve("shadowed"); } const fake = other.createRequire(); fake.resolve("fake"); function createRequireLocal() {} const mine = createRequireLocal(); mine.resolve("mine");', "x.mjs", kept)).toEqual([]);
+  // Bun's bundler aliases import.meta.require as __require for the bun target; an already bundled input carries that form.
+  expect(packageResolves('var __require = import.meta.require; var m = () => __require.resolve("google-gax"); import.meta.require.resolve("@scope/api/package.json"); import.meta.resolve("kept"); function f(__require) { return __require.resolve("shadowed"); } const other = meta.require; other.resolve("other");', "entry.js", kept).map((w) => w.specifier)).toEqual(["google-gax", "@scope/api/package.json"]);
   expect(packageResolves('const require = { resolve: (x) => class {} }; class C extends require.resolve("shadowed") {}', "x.js", kept)).toEqual([]);
   expect(packageResolves('import { createRequire } from "node:module"; const req = createRequire(import.meta.url); class C extends load(req.resolve("heritage")) {}', "x.mjs", kept).map((w) => w.specifier)).toEqual(["heritage"]);
   expect(packageResolves('function createRequire() { return { resolve: (x) => x }; } const req = createRequire(); req.resolve("local");', "x.js", kept)).toEqual([]);
