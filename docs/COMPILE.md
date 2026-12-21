@@ -112,7 +112,7 @@ Bunko keeps these warnings with the application output. Each build logs one line
 {"bunko": {"mode": "compile", "build": {"aot": true, "aotWarnings": ["TS100064", "TS100096"]}}}
 ```
 
-The setting requires `build.aot`, is evaluated on cache hits too, and is not part of the application cache key, so changing it does not recompile.
+The setting requires `build.aot` and is evaluated on cache hits too. Editing it in `package.json` changes the source snapshot like any other manifest edit, so the next build compiles again.
 
 ## Validation
 

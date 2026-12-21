@@ -113,7 +113,7 @@ export interface Project {
   toolchainRequirements: ToolchainRequirements;
   mode: "bundle" | "compile" | "source";
   moduleLocations: "warn" | "error";
-  /** Policies for diagnostics replayed on cache hits; deliberately outside `build`, so changing one never recompiles. */
+  /** Policies for diagnostics, evaluated on cache hits as well; they are not bundler settings and stay outside `build`. */
   packageResolves: "warn" | "error";
   aotWarnings: "warn" | "error" | string[];
   directory: string;

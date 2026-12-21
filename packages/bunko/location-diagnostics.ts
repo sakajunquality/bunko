@@ -44,8 +44,6 @@ export function moduleLocations(code: string, file: string, analysis?: () => Sou
 }
 
 const moduleBuiltin = (node: Node | null | undefined) => ["module", "node:module"].includes(stringValue(node) ?? "");
-/** `require("node:module")` through the module's own require. */
-const requiresModule = (node: Node | null | undefined) => is(node, "CallExpression") && is(node.callee, "Identifier") && node.callee.name === "require" && moduleBuiltin(node.arguments[0]);
 
 /** Literal `require.resolve("<package>")` calls for bare specifiers, through the module's own `require` or one made by node:module's `createRequire`; `kept` names specifiers that still resolve at run time (builtins and runtime externals). Advisory syntax analysis only. */
 export function packageResolves(code: string, file: string, kept: (specifier: string) => boolean, analysis?: () => SourceFile): ResolveWarning[] {
@@ -54,27 +52,29 @@ export function packageResolves(code: string, file: string, kept: (specifier: st
   const source = analysis?.() ?? parseSource(code, file);
   const { scopes } = lexicalScopes(source, false);
   const binding = (node: Node, name: string) => { for (let s: Scope | undefined = scopes.get(node); s; s = s.parent) if (s.names.has(name)) return s; };
-  // Names for node:module and its createRequire, then the bindings createRequire initialized. A local
-  // binding named `require` is the runtime resolver only when it is one of those.
-  const factories = new Set<string>(), modules = new Set<string>(), created = new Map<Scope, Set<string>>();
+  // Every role is a lexical binding, not a name: node:module itself, its createRequire, and the resolvers
+  // createRequire initialized. A local binding named `require` is the runtime resolver only as one of those.
+  type Bindings = Map<Scope, Set<string>>;
+  const factories: Bindings = new Map(), modules: Bindings = new Map(), created: Bindings = new Map();
+  const mark = (set: Bindings, node: Node, name: string) => { const scope = binding(node, name); if (scope) (set.get(scope) ?? set.set(scope, new Set()).get(scope)!).add(name); };
+  const marked = (set: Bindings, node: Node, name: string) => { const scope = binding(node, name); return scope !== undefined && set.get(scope)?.has(name) === true; };
+  /** `require("node:module")` through the module's own, unshadowed require. */
+  const requiresModule = (node: Node | null | undefined) => is(node, "CallExpression") && is(node.callee, "Identifier") && node.callee.name === "require" && !binding(node, "require") && moduleBuiltin(node.arguments[0]);
   (function imports(node: Node) {
     if (is(node, "ImportDeclaration") && moduleBuiltin(node.source)) for (const item of node.specifiers) {
-      if (is(item, "ImportSpecifier")) { if (propertyName(item.imported) === "createRequire") factories.add(item.local.name); }
-      else modules.add(item.local.name);
+      if (is(item, "ImportSpecifier")) { if (propertyName(item.imported) === "createRequire") mark(factories, item, item.local.name); }
+      else mark(modules, item, item.local.name);
     }
     if (is(node, "VariableDeclarator") && requiresModule(node.init)) {
-      if (is(node.id, "Identifier")) modules.add(node.id.name);
-      else if (is(node.id, "ObjectPattern")) for (const item of node.id.properties) if (is(item, "ObjectProperty") && !item.computed && propertyName(item.key) === "createRequire" && is(item.value, "Identifier")) factories.add(item.value.name);
+      if (is(node.id, "Identifier")) mark(modules, node, node.id.name);
+      else if (is(node.id, "ObjectPattern")) for (const item of node.id.properties) if (is(item, "ObjectProperty") && !item.computed && propertyName(item.key) === "createRequire" && is(item.value, "Identifier")) mark(factories, node, item.value.name);
     }
     forEachChild(node, imports);
   })(source);
   (function collect(node: Node) {
     if (is(node, "VariableDeclarator") && is(node.id, "Identifier") && is(node.init, "CallExpression")) {
       const callee = node.init.callee, access = member(callee);
-      if (is(callee, "Identifier") ? factories.has(callee.name) : access?.name === "createRequire" && (is(access.base, "Identifier") ? modules.has(access.base.name) : requiresModule(access.base))) {
-        const scope = binding(node, node.id.name);
-        if (scope) (created.get(scope) ?? created.set(scope, new Set()).get(scope)!).add(node.id.name);
-      }
+      if (is(callee, "Identifier") ? marked(factories, node.init, callee.name) : access?.name === "createRequire" && (is(access.base, "Identifier") ? marked(modules, node.init, access.base.name) : requiresModule(access.base))) mark(created, node, node.id.name);
     }
     forEachChild(node, collect);
   })(source);
@@ -83,8 +83,7 @@ export function packageResolves(code: string, file: string, kept: (specifier: st
     if (is(node, "CallExpression") || is(node, "OptionalCallExpression")) {
       const access = member(node.callee), specifier = stringValue(node.arguments[0]);
       if (access?.name === "resolve" && is(access.base, "Identifier") && specifier !== undefined && specifier.length <= 512 && /^(?:@[a-zA-Z0-9_.-]+\/)?[a-zA-Z0-9_.-]+(?:\/[^\x00-\x1f\\]*)?$/.test(specifier) && !specifier.startsWith(".") && !kept(specifier) && !found.has(specifier)) {
-        const scope = binding(node, access.base.name);
-        if (scope ? created.get(scope)?.has(access.base.name) : access.base.name === "require") {
+        if (binding(node, access.base.name) ? marked(created, node, access.base.name) : access.base.name === "require") {
           const point = node.loc!.start;
           found.set(specifier, { code: "BUNKO_PACKAGE_RESOLVE", file, line: point.line, column: point.column + 1, specifier });
         }

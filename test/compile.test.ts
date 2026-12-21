@@ -90,13 +90,13 @@ unrelated: TS1: not a warning
   expect(aotFailures(undefined, "error")).toEqual([]);
 });
 
-test("build.aotWarnings is a policy outside the build identity and requires build.aot", async () => {
+test("build.aotWarnings is a policy outside the bundler settings and requires build.aot", async () => {
   const root = await mkdtemp(join(tmpdir(), "bunko-compile-test-")); directories.push(root);
   const load = async (bunko: unknown) => { await writeFile(join(root, "package.json"), JSON.stringify({ name: "compile-fixture", module: "index.ts", bunko })); return loadProject({ path: root, mode: "compile" }); };
   await writeFile(join(root, "index.ts"), "console.log(1);");
   expect((await load({ build: { aot: true } })).aotWarnings).toBe("warn");
   expect((await load({ build: { aot: true, aotWarnings: ["TS100064"] } })).aotWarnings).toEqual(["TS100064"]);
-  // The policy stays out of the build identity, so changing it reuses the compiled output.
+  // The policy is not a bundler setting.
   expect((await load({ build: { aot: true, aotWarnings: "error" } })).build).toEqual((await load({ build: { aot: true } })).build);
   for (const aotWarnings of ["fatal", [], ["100064"], [1], true]) await expect(load({ build: { aot: true, aotWarnings } })).rejects.toThrow("build.aotWarnings must be warn, error or a list of compiler codes such as TS100064");
   await expect(load({ build: { aotWarnings: "error" } })).rejects.toThrow("build.aotWarnings requires build.aot");

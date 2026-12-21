@@ -190,6 +190,7 @@ test("package-resolve analysis reports literal require.resolve calls for package
   // A resolver is a binding, not a name: a shadowing parameter and an unrelated createRequire are not resolvers.
   expect(packageResolves('import { createRequire } from "node:module"; const req = createRequire(import.meta.url); function f(req) { return req.resolve("shadowed"); } const fake = other.createRequire(); fake.resolve("fake"); function createRequireLocal() {} const mine = createRequireLocal(); mine.resolve("mine");', "x.mjs", kept)).toEqual([]);
   expect(packageResolves('function createRequire() { return { resolve: (x) => x }; } const req = createRequire(); req.resolve("local");', "x.js", kept)).toEqual([]);
+  expect(packageResolves('import { createRequire } from "node:module"; import m from "node:module"; function f(createRequire, m, require) { const a = createRequire(), b = m.createRequire(), c = require("module").createRequire(); return [a.resolve("x"), b.resolve("y"), c.resolve("z")]; }', "x.mjs", kept)).toEqual([]);
   const warnings = packageResolves('const a = require.resolve("google-gax");\nrequire.resolve("@scope/api/package.json", {}); require?.resolve(`google-gax`);', "node_modules/google-gax/build/src/grpc.js", kept);
   expect(warnings).toEqual([
     { code: "BUNKO_PACKAGE_RESOLVE", file: "node_modules/google-gax/build/src/grpc.js", line: 1, column: 11, specifier: "google-gax" },
@@ -212,7 +213,7 @@ test("builds report a dependency that locates its own package, replay it from th
     expect(result.images[0]!.locations!.resolves).toEqual(expected);
     expect(logs).toContain('ship them with assets or assetMappings and point the code at that path. In bundle mode the package can instead stay in node_modules through bunko.external.\nBUNKO_PACKAGE_RESOLVE node_modules/.bun/fixture-msg@1.0.0/node_modules/fixture-msg/index.js:1:53 ("fixture-msg")\n');
   }
-  // The policy is not part of the application identity: the cached output is reused and still fails.
+  // The policy applies to the diagnostics, not to how the output is produced.
   manifest.bunko.build = { packageResolves: "error" };
   await writeFile(join(f.source, "package.json"), JSON.stringify(manifest));
   await expect(build({ ...options, output: join(root, "error") })).rejects.toThrow("Package-resolve diagnostics fail this build (build.packageResolves=error): 1 flagged call");
