@@ -1,6 +1,6 @@
 import { rejectBunRuntime } from "./node-syntax.ts";
 import { sourceAnalysis } from "./source-analysis.ts";
-import { moduleLocations, packageResolves, locationReferences, resolveReferences, diagnosticLimit, locationPackage, locationPackageDirectory, locationPackages, type LocationDiagnostics, type ResolveWarning } from "./location-diagnostics.ts";
+import { moduleLocations, packageResolves, locationReferences, resolveReferences, diagnosticLimit, locationPackage, locationPackageDirectory, locationPackages, type LocationDiagnostics, type LocationWarning, type ResolveWarning } from "./location-diagnostics.ts";
 import { readFile, realpath } from "node:fs/promises";
 import { createRequire, isBuiltin } from "node:module";
 import { dirname, isAbsolute, posix, relative, resolve, sep } from "node:path";
@@ -98,10 +98,12 @@ export async function guardedBuild(options: WorkerOptions) {
           const analysis = sourceAnalysis(code, path);
           if (options.target === "node") rejectBunRuntime(code, local, analysis);
           // Relocation replaces whole expressions with string literals, after validation has read the original source.
-          const edits: { start: number; end: number; text: string }[] = [];
+          const edits: { start: number; end: number; text: string }[] = [], unrelocated: LocationWarning[] = [];
           if (image) for (const reference of locationReferences(code, file, analysis, true)) {
             // A literal cannot take an assignment, and later reads would lose the assigned value.
             if (reference.written) throw new Error(`build.packageFiles cannot relocate ${file}:${reference.line}:${reference.column}: the package writes ${reference.expression}`);
+            // Bun resolves a load it can fold while bundling, before the relocated files exist, so the original stays and is reported.
+            if (reference.loaded) { if (!unrelocated.some((item) => item.expression === reference.expression)) unrelocated.push({ code: "BUNKO_MODULE_LOCATION", file, line: reference.line, column: reference.column, expression: reference.expression }); continue; }
             const value = reference.expression.endsWith("url") ? pathToFileURL(image).href : /dir(?:name)?$/.test(reference.expression) ? posix.dirname(image) : image;
             edits.push({ start: reference.start, end: reference.end, text: `${reference.shorthand ? `${reference.expression}: ` : ""}${JSON.stringify(value)}` });
           }
@@ -120,8 +122,8 @@ export async function guardedBuild(options: WorkerOptions) {
           }
           if (!warned.has(path)) {
             warned.add(path);
-            // Every location reference of a relocated package was rewritten, so none is reported.
-            const warnings = image ? [] : moduleLocations(code, file, analysis);
+            // A relocated package reports only the references left in place.
+            const warnings = image ? unrelocated : moduleLocations(code, file, analysis);
             const owner = warnings.length ? locationPackage(local.split(sep).join("/")) : undefined;
             if (owner) flagged.add(owner);
             locations.total += warnings.length;

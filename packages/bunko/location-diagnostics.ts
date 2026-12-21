@@ -39,7 +39,8 @@ function written(node: Node, ancestors: Node[]): boolean {
 
 /** A module-location expression with its source range: what `moduleLocations` reports and `build.packageFiles` replaces with a literal. */
 /** `written` marks a reference that the code assigns to rather than reads. */
-export interface LocationReference { start: number; end: number; line: number; column: number; expression: string; shorthand: boolean; written: boolean }
+/** `loaded` marks a reference inside what a `require`, `import()` or require-like call loads, which Bun may resolve while bundling. */
+export interface LocationReference { start: number; end: number; line: number; column: number; expression: string; shorthand: boolean; written: boolean; loaded: boolean }
 
 /** Every module-location reference in source order. Advisory syntax analysis only; neither imports nor application code are executed. */
 /** `classHeritage` also visits `extends` expressions; relocation needs every reference, while the advisory warnings keep their established scope. */
@@ -49,6 +50,26 @@ export function locationReferences(code: string, file: string, analysis?: () => 
   if (!/import|__dirname|__filename|\\/.test(code)) return [];
   const source = analysis?.() ?? parseSource(code, file);
   const { scopes, bindings } = lexicalScopes(source, classHeritage);
+  // Names declared from a resolver, matched by spelling: a false match only leaves a reference unrelocated and reported.
+  const loaders = new Set<string>();
+  (function collect(node: Node) {
+    if (is(node, "VariableDeclarator") && is(node.id, "Identifier")) {
+      const init = unwrap(node.init), access = init ? member(init) : undefined, callee = is(init, "CallExpression") ? unwrap(init.callee) : undefined;
+      if ((is(init, "Identifier") && /^_*require$/.test(init.name)) || access?.name === "require" || (callee && (is(callee, "Identifier") ? callee.name === "createRequire" : member(callee)?.name === "createRequire"))) loaders.add(node.id.name);
+    }
+    forEachChild(node, collect);
+  })(source);
+  const loadsFrom = (callee: Node | null | undefined) => is(callee, "Import") || (is(callee, "Identifier") ? /^_*require$/.test(callee.name) || loaders.has(callee.name) : (callee ? member(callee)?.name === "require" : false));
+  /** The reference lies within the first argument of a loading call. */
+  const insideLoad = (node: Node, ancestors: Node[]) => {
+    let child = node;
+    for (let index = ancestors.length - 1; index >= 0; child = ancestors[index--]!) {
+      const ancestor = ancestors[index]!;
+      if (is(ancestor, "ImportExpression") && ancestor.source === child) return true;
+      if ((is(ancestor, "CallExpression") || is(ancestor, "OptionalCallExpression")) && ancestor.arguments[0] === child && loadsFrom(unwrap(ancestor.callee))) return true;
+    }
+    return false;
+  };
   const found: LocationReference[] = [];
   function visit(node: Node, ancestors: Node[]) {
     const scope = scopes.get(node), parent = ancestors.at(-1);
@@ -65,7 +86,7 @@ export function locationReferences(code: string, file: string, analysis?: () => 
     }
     if (expression) {
       const point = node.loc!.start;
-      found.push({ start: node.start!, end: node.end!, line: point.line, column: point.column + 1, expression, shorthand: is(parent, "ObjectProperty") && parent.shorthand && parent.value === node, written: written(node, ancestors) });
+      found.push({ start: node.start!, end: node.end!, line: point.line, column: point.column + 1, expression, shorthand: is(parent, "ObjectProperty") && parent.shorthand && parent.value === node, written: written(node, ancestors), loaded: insideLoad(node, ancestors) });
     }
     ancestors.push(node);
     for (const child of children(node)) visit(child, ancestors);
@@ -104,6 +125,7 @@ export function resolveReferences(code: string, file: string, kept: (specifier: 
   const declarations = new Map<Scope, Map<string, number>>(), requireAliases: Bindings = new Map();
   /** The module's own CommonJS require was replaced somewhere, so it may no longer resolve from this module. */
   let requireWritten = false;
+  const write = (node: Node, name: string) => { mark(reassigned, node, name); if (name === "require" && !binding(node, name)) requireWritten = true; };
   const mark = (set: Bindings, node: Node, name: string) => { const scope = binding(node, name); if (scope) (set.get(scope) ?? set.set(scope, new Set()).get(scope)!).add(name); };
   const marked = (set: Bindings, node: Node, name: string) => { const scope = binding(node, name); return scope !== undefined && set.get(scope)?.has(name) === true; };
   /** `require("node:module")` through the module's own, unshadowed require. */
@@ -131,9 +153,9 @@ export function resolveReferences(code: string, file: string, kept: (specifier: 
     // `const load = require` loads modules like require itself.
     if (is(node, "VariableDeclarator") && is(node.id, "Identifier")) { const init = unwrap(node.init); if (is(init, "Identifier") && init.name === "require" && !binding(node, "require")) mark(requireAliases, node, node.id.name); }
     // An alias that is assigned again may hold any resolver, so it no longer counts as starting at this module.
-    if (is(node, "AssignmentExpression")) for (const name of targets(node.left)) { mark(reassigned, node, name); if (name === "require" && !binding(node, name)) requireWritten = true; }
-    if (is(node, "UpdateExpression") && is(node.argument, "Identifier")) mark(reassigned, node, node.argument.name);
-    if ((is(node, "ForOfStatement") || is(node, "ForInStatement")) && !is(node.left, "VariableDeclaration")) for (const name of targets(node.left)) mark(reassigned, node, name);
+    if (is(node, "AssignmentExpression")) for (const name of targets(node.left)) write(node, name);
+    if (is(node, "UpdateExpression") && is(unwrap(node.argument), "Identifier")) write(node, (unwrap(node.argument) as { name: string }).name);
+    if ((is(node, "ForOfStatement") || is(node, "ForInStatement")) && !is(node.left, "VariableDeclaration")) for (const name of targets(node.left)) write(node, name);
     // A function-scoped binding can be declared more than once, and every further declaration may write it.
     if (is(node, "VariableDeclarator")) for (const name of targets(node.id)) {
       const scope = binding(node, name);
@@ -164,7 +186,7 @@ export function resolveReferences(code: string, file: string, kept: (specifier: 
       if (access?.name === "resolve" && (is(base, "Identifier") || metaRequire(base)) && specifier !== undefined && specifier.length <= 512 && /^(?:@[a-zA-Z0-9_.-]+\/)?[a-zA-Z0-9_.-]+(?:\/[^\x00-\x1f\\]*)?$/.test(specifier) && !specifier.startsWith(".") && !kept(specifier)) {
         if (!is(base, "Identifier") || (binding(node, base.name) ? marked(created, node, base.name) || marked(requireAliases, node, base.name) : base.name === "require")) {
           const point = node.loc!.start;
-          const local = !is(base, "Identifier") ? true : !binding(node, base.name) ? !requireWritten : (marked(metaAliases, node, base.name) || marked(requireAliases, node, base.name)) && !marked(reassigned, node, base.name);
+          const local = !is(base, "Identifier") ? true : !binding(node, base.name) ? !requireWritten : !marked(reassigned, node, base.name) && (marked(metaAliases, node, base.name) || (marked(requireAliases, node, base.name) && !requireWritten));
           found.push({ start: node.start!, end: node.end!, line: point.line, column: point.column + 1, specifier, local, argumentCount: node.arguments.length, loaded: loads(node, ancestors) });
         }
       }

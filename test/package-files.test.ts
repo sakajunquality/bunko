@@ -174,6 +174,9 @@ test("resolver aliases of require and wrapped resolvers are recognized", () => {
   const code = 'const req = require; req.resolve("a"); (require).resolve("b"); const meta = (import.meta.require); meta.resolve("c"); (require.resolve)("d");\n';
   expect(resolveReferences(code, "x.js", () => false).map(({ specifier, local }) => [specifier, local])).toEqual([["a", true], ["b", true], ["c", true], ["d", true]]);
   expect(resolveReferences('let req = require; req = other; req.resolve("e");\n', "x.js", () => false).map(({ local }) => local)).toEqual([false]);
+  // Aliases of a replaced require, and replacements through loops, are not local either.
+  expect(resolveReferences('require = other; const load = require; load.resolve("g");\n', "x.js", () => false).map(({ local }) => local)).toEqual([false]);
+  expect(resolveReferences('for (require of resolvers) {}\nrequire.resolve("h");\n', "x.js", () => false).map(({ local }) => local)).toEqual([false]);
   // A CommonJS module may replace its own require.
   expect(resolveReferences('require = require("node:module").createRequire("/elsewhere/index.js");\nrequire.resolve("f");\n', "x.js", () => false).map(({ local }) => local)).toEqual([false]);
 });
@@ -181,6 +184,21 @@ test("resolver aliases of require and wrapped resolvers are recognized", () => {
 test("location references see through wrapped import.meta and skip private names", () => {
   const code = 'read((import.meta).url, (import.meta as ImportMeta).dirname, import /* c */ .meta.dir);\nclass X { #__dirname = 1; get() { return this.#__dirname; } }\n';
   expect(locationReferences(code, "x.ts", undefined, true).map(({ expression }) => expression)).toEqual(["import.meta.url", "import.meta.dirname", "import.meta.dir"]);
+});
+
+test("location references that a loader loads are left for Bun and reported", async () => {
+  const code = 'require(__dirname + "/a.json"); import(`${import.meta.dir}/b.js`); const load = require; load(path.join(__dirname, "c")); read(__dirname);\n';
+  expect(locationReferences(code, "x.js", undefined, true).map(({ loaded }) => loaded)).toEqual([true, true, true, false]);
+  const root = await fixture();
+  await writeFile(join(root, "package.json"), '{"type":"module"}');
+  await writeFile(join(root, "main.ts"), 'import probe from "probe"; console.log(probe);\n');
+  await isolated(root, "probe", "1.0.0", { "lib/index.js": 'module.exports = [require(__dirname + "/data.json").ok, __dirname];\n', "lib/data.json": '{"ok":true}' });
+  const build = (packageFiles?: string[]) => guardedBuild({ root, contextRoot: root, entrypoint: "main.ts", outdir: join(root, packageFiles ? "out" : "plain"), external: [], minify: false, sourcemap: "none", define: {}, ...(packageFiles ? { packageFiles, packageFilesRoot: "/app/.bunko-packages" } : {}) });
+  const [relocatedBuild, plain] = [await build(["probe"]), await build()];
+  // Bun treats the load exactly as it does without relocation, rather than resolving an image path that does not exist yet.
+  expect(relocatedBuild.logs.map((entry) => String(entry.message))).toEqual(plain.logs.map((entry) => String(entry.message)));
+  expect(relocatedBuild.logs.map((entry) => String(entry.message)).join("\n")).not.toContain(".bunko-packages");
+  expect(relocatedBuild.locations.warnings.map(({ file, line, expression }) => [file, line, expression])).toEqual([["node_modules/.bun/probe@1.0.0/node_modules/probe/lib/index.js", 1, "__dirname"]]);
 });
 
 test("location references report writes, and relocating a package that writes one fails", async () => {
