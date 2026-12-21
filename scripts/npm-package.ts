@@ -9,11 +9,12 @@ export const npmPackageFiles = ["package.json", "README.md", "bunko.js", "LICENS
 /** Package previously verified release bytes; provenance verification belongs to the caller. */
 export async function prepareNpmPackage(distribution: string, output: string, version: string) {
   const tag = releaseTag(version), normalized = tag.slice(1);
-  // Preserve compatibility metadata for immutable releases: through 0.10.0, then through 0.12.10 (the last without Bun 1.5).
+  // Preserve compatibility metadata for immutable releases: through 0.10.0, through 0.12.10 (the last without Bun 1.5), then through 0.12.13 (the last with Bun 1.3).
   const [major, minor, patch] = normalized.split(/[.-]/).map(Number);
   const bunRange = major === 0 && minor! < 2 ? ">=1.3.11 <1.5"
     : major === 0 && (minor! < 10 || minor === 10 && patch === 0) ? ">=1.3.13 <1.5"
-    : major === 0 && (minor! < 12 || minor === 12 && patch! <= 10) ? ">=1.3.13 <1.4 || >=1.4.2 <1.5" : supportedBunRange;
+    : major === 0 && (minor! < 12 || minor === 12 && patch! <= 10) ? ">=1.3.13 <1.4 || >=1.4.2 <1.5"
+    : major === 0 && minor === 12 && patch! <= 13 ? ">=1.3.13 <1.4 || >=1.4.2 <1.6" : supportedBunRange;
   const assets = new Map<string, Uint8Array>();
   for (const name of [...assetNames, "SHA256SUMS", "PROVENANCE.jsonl"]) assets.set(name, await localAsset(distribution, name));
   verifyAssets(Buffer.from(assets.get("SHA256SUMS")!).toString(), assets);

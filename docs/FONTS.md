@@ -29,7 +29,7 @@ font-inputs/
 
 ```sh
 bunko build . --asset-context fonts=./font-inputs \
-  --base oven/bun:1.3.13-slim --platform linux/amd64,linux/arm64 \
+  --base oven/bun:1.4.5-slim --platform linux/amd64,linux/arm64 \
   --push=false --oci-layout output/image
 ```
 

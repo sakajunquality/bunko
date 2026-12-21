@@ -6,7 +6,7 @@ import { loadProject } from "../packages/bunko/config.ts";
 import { workspaceDefaults } from "../packages/bunko/workspace-defaults.ts";
 import { assertToolchain, toolchainRequirements } from "../packages/bunko/toolchain-policy.ts";
 import { selectToolchain } from "../packages/bunko/toolchain.ts";
-import { baseLayout, project, readJSON, temporary, hostNotice } from "./helpers.ts";
+import { baseLayout, project, readJSON, temporary } from "./helpers.ts";
 import { workspaceFixture } from "./workspace-fixture.ts";
 const roots: string[] = [];
 afterEach(async () => { await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))); });
@@ -35,14 +35,14 @@ test("real workspace builds inherit runtime flags and override member environmen
 
 test("toolchain declarations constrain local selection without provisioning or network probes", async () => {
   const selected = await selectToolchain();
-  expect(() => assertToolchain(toolchainRequirements([{ packageManager: `bun@${selected.version}`, engines: { bun: ">=1.3.13 <1.6" } }], { revision: selected.revision }), selected)).not.toThrow();
-  expect(() => toolchainRequirements([{ packageManager: "bun@1.3.13" }], { version: "1.4.2" })).toThrow("Conflicting");
+  expect(() => assertToolchain(toolchainRequirements([{ packageManager: `bun@${selected.version}`, engines: { bun: ">=1.4.2 <1.6" } }], { revision: selected.revision }), selected)).not.toThrow();
+  expect(() => toolchainRequirements([{ packageManager: "bun@1.5.0" }], { version: "1.4.2" })).toThrow("Conflicting");
   expect(() => assertToolchain({ revision: "0".repeat(40), ranges: [] }, selected)).toThrow("declared revision");
   expect(() => toolchainRequirements([{ packageManager: `bun@${selected.version}+sha512.fixture` }])).toThrow("exact supported version");
   expect(() => toolchainRequirements([{ packageManager: "bun@1.4.0-rc.1" }])).toThrow("exact supported version");
 
   expect(() => assertToolchain(toolchainRequirements([{ engines: { bun: "<1.0.0" } }]), selected)).toThrow("engines.bun");
-  const directory = await temporary(); roots.push(directory); const source = await project(join(directory, "source"), { packageManager: "bun@1.3.999" });
+  const directory = await temporary(); roots.push(directory); const source = await project(join(directory, "source"), { packageManager: "bun@1.4.999" });
   let requests = 0;
   await expect(build({ path: source, base: "registry.example/base:latest", output: join(directory, "image"), push: false, localCache: false, registry: { fetcher: async () => { requests++; throw new Error("unexpected network"); } } })).rejects.toThrow("declared version");
   expect(requests).toBe(0);
@@ -54,7 +54,7 @@ test("runtime argument overrides are visible by count in diagnostics and rejecte
   expect((await loadProject({ path: source, mode: "compile", runtimeArgs: ["--smol"] })).runtimeArgs).toEqual(["--smol"]);
   const child = Bun.spawn([process.execPath, resolve("packages/bunko/cli.ts"), "check-config", source, "--runtime-arg=--conditions=custom"], { stdout: "pipe", stderr: "pipe" });
   const [out, error, exit] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
-  expect(exit).toBe(0); expect(error).toBe(hostNotice); expect(JSON.parse(out).targets[0].runtimeArgumentCount).toBe(1); expect(out).not.toContain("conditions");
+  expect(exit).toBe(0); expect(error).toBe(""); expect(JSON.parse(out).targets[0].runtimeArgumentCount).toBe(1); expect(out).not.toContain("conditions");
 });
 
 test("runtime options cannot consume or replace the configured entrypoint", async () => {
@@ -106,7 +106,7 @@ test("environment overrides remove inherited base and platform keys in check-con
   for (const command of ["check-config", "doctor"]) {
     const child = Bun.spawn([process.execPath, resolve("packages/bunko/cli.ts"), command, join(fixture.source, "services/api")], { env: { ...process.env, BUNKO_DEFAULT_BASE: "registry.example/override:latest", BUNKO_DEFAULT_PLATFORMS: "linux/arm64" }, stdout: "pipe", stderr: "pipe" });
     const [out, error, exit] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
-    expect(exit).toBe(0); expect(error).toBe(hostNotice);
+    expect(exit).toBe(0); expect(error).toBe("");
     const target = JSON.parse(out).targets[0];
     expect(target.inheritedDefaults).not.toContain("base"); expect(target.inheritedDefaults).not.toContain("platforms"); expect(target.platforms[0].architecture).toBe("arm64");
   }

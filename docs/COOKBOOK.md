@@ -45,7 +45,7 @@ The [prebuilt application example](../examples/prebuilt/README.md) includes both
 When the build output must keep its traced `node_modules` (a Next.js `output: "standalone"` directory, or `pnpm deploy --prod` output), opt in to packaging it as supplied:
 
 ```json
-{ "bunko": { "mode": "source", "depsSource": "vendored", "entrypoint": "apps/web/server.js", "base": "oven/bun:1.3.13-slim", "nativeRequired": ["sharp"] } }
+{ "bunko": { "mode": "source", "depsSource": "vendored", "entrypoint": "apps/web/server.js", "base": "oven/bun:1.4.5-slim", "nativeRequired": ["sharp"] } }
 ```
 
 A native addon such as sharp's Linux companion requires an explicit `base` with its shared libraries; the default distroless base is refused. Build from the standalone directory with every target platform, for example `bunko build ./standalone --platform linux/amd64,linux/arm64 --push=false --oci-layout ./image --report report.json`. No install runs and `bun.lock` is ignored. Check `images[].vendored` in the report for omitted packages and native companion resolution, then run each native dependency in the final image on every platform. The dependencies are host-supplied and not lock-verified; see [vendored dependencies](SOURCE_MODE.md#vendored-dependencies) for the capture rules and the pnpm/Next.js tracing checklist.
@@ -185,7 +185,7 @@ This validates current local inputs without a bundler, dependency installation, 
 | Change | What to do now |
 | --- | --- |
 | Inherited root user behavior changed in 0.1.1 | Default builds replace inherited root with a nonroot user; explicit `bunko.user` remains policy. Review volume permissions and executable/file modes. |
-| Bun minimum became 1.3.13 in 0.2.0 | Use Bun >=1.3.13 <1.6 for current releases (0.12.11 and later accept Bun 1.5); immutable 0.1.4 remains available for 1.3.11/1.3.12. |
+| Bun 1.3 is no longer accepted | Use Bun >=1.4.2 <1.6; immutable 0.12.13 remains available for Bun 1.3.13 and later 1.3 patches, and 0.1.4 for 1.3.11/1.3.12. |
 | Explicit source assets override gitignore since 0.3.1 | Declare generated output directly after generating it; other exclusions still apply. |
 | Version 0.4.0 makes registry cache writes explicit | Configure `--cache-repo` or `--cache-to` if you want remote cache exports; reads and managed local caching remain available. |
 

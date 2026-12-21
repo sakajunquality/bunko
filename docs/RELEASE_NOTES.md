@@ -1,3 +1,7 @@
+# Unreleased
+
+Bun 1.3 support is removed. The supported range is now `>=1.4.2 <1.6`: the CLI on Bun 1.3, a Bun 1.3 toolchain selected with `--bun-path`, and `packageManager: "bun@1.3.x"` declarations all fail before registry access, and the error names v0.12.13 as the last release that accepts Bun 1.3.13 and later 1.3 patches. The deprecation warning introduced in v0.12.12 is gone with it. The pinned Bun 1.3.13 runtime archive is dropped, so compile mode and runtime injection support Bun 1.4.2, 1.4.4, 1.4.5 and 1.5.0. CI and release preparation use Bun 1.4.5 where they used 1.3.13.
+
 # v0.12.13
 
 Builds now report `BUNKO_PACKAGE_RESOLVE` for bundled code that locates a package at run time with a literal `require.resolve("<package>")` or `require.resolve("<package>/<file>")`, in application code or a bundled dependency. A bundled package has no directory in the image, so such a call throws when it is reached, for example `Cannot find package 'google-gax' from '/$bunfs/root/bunko-app'` in compile mode; until now the build and `--verify-deterministic` passed and the failure appeared only when the container ran. The diagnostic is advisory by default, appears in the report under `locations.resolves`, is replayed on application-cache hits, and fails the build with `build.packageResolves: "error"`. Builtins, runtime externals and the declared dependencies of a fully shipped production tree are not reported. See [application compatibility](https://github.com/sakajunquality/bunko/blob/v0.12.13/docs/APPLICATION_COMPATIBILITY.md#module-relative-runtime-files).

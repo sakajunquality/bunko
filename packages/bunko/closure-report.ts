@@ -4,7 +4,7 @@ import { realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { VERSION, loadProject, type BuildOptions } from "./config.ts";
-import { assertLockToolchain, dependencyPlan, installDependencies } from "./deps.ts";
+import { dependencyPlan, installDependencies } from "./deps.ts";
 import { requiredInputs } from "./ignore.ts";
 import { snapshot } from "./files.ts";
 import { installCachePath } from "./install-cache.ts";
@@ -53,7 +53,6 @@ export async function closureReport(options: BuildOptions): Promise<ClosureRepor
     const required = await requiredInputs(discovery.directory, projects, exclusions, assetExclusions, explicitAssets);
     await snapshot(discovery.directory, root, exclusions, undefined, projects.filter((project) => project.dataPath).map((project) => join(project.targetPath, "bunkodata")), required, assetExclusions, projects.some((project) => project.mode === "source"), explicitAssets);
     const plan = await dependencyPlan(projects[0]!, root, true);
-    assertLockToolchain(plan, toolchain);
     await installDependencies(root, plan, toolchain, platform, installCache);
     const targets: ClosureTarget[] = [];
     for (const group of sharedDeps ? [projects] : projects.map((project) => [project])) {
