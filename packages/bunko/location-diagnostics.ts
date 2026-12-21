@@ -31,6 +31,7 @@ function written(node: Node, ancestors: Node[]): boolean {
   const { parent, child, grandparent } = effectiveParent(node, ancestors);
   if (is(parent, "AssignmentExpression") || is(parent, "AssignmentPattern")) return parent.left === child;
   if (is(parent, "UpdateExpression")) return parent.argument === child;
+  if (is(parent, "UnaryExpression")) return parent.operator === "delete" && parent.argument === child;
   if (is(parent, "ForOfStatement") || is(parent, "ForInStatement")) return parent.left === child;
   if (is(parent, "ObjectProperty")) return parent.value === child && is(grandparent, "ObjectPattern");
   return is(parent, "ArrayPattern") || is(parent, "RestElement");
@@ -122,11 +123,11 @@ export function resolveReferences(code: string, file: string, kept: (specifier: 
     : is(target, "ObjectPattern") ? target.properties.flatMap((property) => targets(is(property, "ObjectProperty") ? property.value : property.argument))
     : is(target, "AssignmentPattern") ? targets(target.left) : is(target, "RestElement") ? targets(target.argument) : []; };
   /** `import.meta.require`: Bun's module-relative resolver, and what its bundler assigns to `__require` for the bun target. */
-  const metaRequire = (node: Node | null | undefined) => { const access = node ? member(node) : undefined; return access?.name === "require" && is(access.base, "MetaProperty") && access.base.meta.name === "import" && access.base.property.name === "meta"; };
+  const metaRequire = (node: Node | null | undefined) => { const inner = unwrap(node), access = inner ? member(inner) : undefined, base = unwrap(access?.base); return access?.name === "require" && is(base, "MetaProperty") && base.meta.name === "import" && base.property.name === "meta"; };
   (function collect(node: Node) {
     if (is(node, "VariableDeclarator") && is(node.id, "Identifier") && metaRequire(node.init)) { mark(created, node, node.id.name); mark(metaAliases, node, node.id.name); }
     // `const load = require` loads modules like require itself.
-    if (is(node, "VariableDeclarator") && is(node.id, "Identifier") && is(unwrap(node.init), "Identifier") && /^_*require$/.test((unwrap(node.init) as { name: string }).name)) mark(requireAliases, node, node.id.name);
+    if (is(node, "VariableDeclarator") && is(node.id, "Identifier")) { const init = unwrap(node.init); if (is(init, "Identifier") && init.name === "require" && !binding(node, "require")) mark(requireAliases, node, node.id.name); }
     // An alias that is assigned again may hold any resolver, so it no longer counts as starting at this module.
     if (is(node, "AssignmentExpression")) for (const name of targets(node.left)) mark(reassigned, node, name);
     if (is(node, "UpdateExpression") && is(node.argument, "Identifier")) mark(reassigned, node, node.argument.name);
@@ -156,11 +157,12 @@ export function resolveReferences(code: string, file: string, kept: (specifier: 
   };
   function visit(node: Node, ancestors: Node[]) {
     if (is(node, "CallExpression") || is(node, "OptionalCallExpression")) {
-      const access = member(node.callee), specifier = stringValue(node.arguments[0]);
-      if (access?.name === "resolve" && (is(access.base, "Identifier") || metaRequire(access.base)) && specifier !== undefined && specifier.length <= 512 && /^(?:@[a-zA-Z0-9_.-]+\/)?[a-zA-Z0-9_.-]+(?:\/[^\x00-\x1f\\]*)?$/.test(specifier) && !specifier.startsWith(".") && !kept(specifier)) {
-        if (!is(access.base, "Identifier") || (binding(node, access.base.name) ? marked(created, node, access.base.name) : access.base.name === "require")) {
+      // Parentheses around the callee or its object do not change the resolver.
+      const callee = unwrap(node.callee), access = callee ? member(callee) : undefined, base = unwrap(access?.base), specifier = stringValue(node.arguments[0]);
+      if (access?.name === "resolve" && (is(base, "Identifier") || metaRequire(base)) && specifier !== undefined && specifier.length <= 512 && /^(?:@[a-zA-Z0-9_.-]+\/)?[a-zA-Z0-9_.-]+(?:\/[^\x00-\x1f\\]*)?$/.test(specifier) && !specifier.startsWith(".") && !kept(specifier)) {
+        if (!is(base, "Identifier") || (binding(node, base.name) ? marked(created, node, base.name) || marked(requireAliases, node, base.name) : base.name === "require")) {
           const point = node.loc!.start;
-          const local = !is(access.base, "Identifier") || !binding(node, access.base.name) || (marked(metaAliases, node, access.base.name) && !marked(reassigned, node, access.base.name));
+          const local = !is(base, "Identifier") || !binding(node, base.name) || ((marked(metaAliases, node, base.name) || marked(requireAliases, node, base.name)) && !marked(reassigned, node, base.name));
           found.push({ start: node.start!, end: node.end!, line: point.line, column: point.column + 1, specifier, local, argumentCount: node.arguments.length, loaded: loads(node, ancestors) });
         }
       }

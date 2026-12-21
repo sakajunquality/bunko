@@ -170,14 +170,20 @@ test("aliases written through patterns or loops are not treated as starting at t
   expect(resolveReferences(`let req = import.meta.require;\nreq.resolve("probe");\n`, "x.js", () => false).map((call) => call.local)).toEqual([true]);
 });
 
+test("resolver aliases of require and wrapped resolvers are recognized", () => {
+  const code = 'const req = require; req.resolve("a"); (require).resolve("b"); const meta = (import.meta.require); meta.resolve("c"); (require.resolve)("d");\n';
+  expect(resolveReferences(code, "x.js", () => false).map(({ specifier, local }) => [specifier, local])).toEqual([["a", true], ["b", true], ["c", true], ["d", true]]);
+  expect(resolveReferences('let req = require; req = other; req.resolve("e");\n', "x.js", () => false).map(({ local }) => local)).toEqual([false]);
+});
+
 test("location references see through wrapped import.meta and skip private names", () => {
   const code = 'read((import.meta).url, (import.meta as ImportMeta).dirname, import /* c */ .meta.dir);\nclass X { #__dirname = 1; get() { return this.#__dirname; } }\n';
   expect(locationReferences(code, "x.ts", undefined, true).map(({ expression }) => expression)).toEqual(["import.meta.url", "import.meta.dirname", "import.meta.dir"]);
 });
 
 test("location references report writes, and relocating a package that writes one fails", async () => {
-  expect(locationReferences('import.meta.url = "x"; (__dirname) = "y"; ({ __filename } = {}); __dirname++; read(__dirname, import.meta.dir);\n', "x.js", undefined, true).map(({ expression, written }) => [expression, written])).toEqual([
-    ["import.meta.url", true], ["__dirname", true], ["__filename", true], ["__dirname", true], ["__dirname", false], ["import.meta.dir", false]]);
+  expect(locationReferences('import.meta.url = "x"; (__dirname) = "y"; ({ __filename } = {}); __dirname++; delete import.meta.dir; read(__dirname, import.meta.dir);\n', "x.js", undefined, true).map(({ expression, written }) => [expression, written])).toEqual([
+    ["import.meta.url", true], ["__dirname", true], ["__filename", true], ["__dirname", true], ["import.meta.dir", true], ["__dirname", false], ["import.meta.dir", false]]);
   const root = await fixture();
   await writeFile(join(root, "package.json"), '{"type":"module"}');
   await writeFile(join(root, "main.ts"), 'import probe from "probe"; console.log(probe);\n');

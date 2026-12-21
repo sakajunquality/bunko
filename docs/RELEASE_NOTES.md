@@ -2,6 +2,8 @@
 
 `build.packageFiles` relocates bundled packages that read files relative to their own location, in bundle and compile mode. Such packages, for example gRPC clients that load `.proto` definitions from `path.join(__dirname, "../protos")` or from the directory of `require.resolve("<package>")`, could not be compiled: Bun inlines the build host's path, so bunko stopped the build with `Bundle contains a build snapshot path`, and compile mode rejects `bunko.external`. For each listed package, bunko rewrites its module-relative references and the literal `require.resolve` calls that target it to `<workdir>/.bunko-packages/<name>`, and copies the listed paths of the installed package there, as regular files and directories, in the application layer. Relocated references are no longer reported as `BUNKO_MODULE_LOCATION` or `BUNKO_PACKAGE_RESOLVE`. A listed package that the bundle does not load, one loaded from two installed directories, or a missing path fails the build. The mapping is recorded as `buildParameters.packageFiles` and is part of the application cache key. In compile mode, the embedded build-path error and the module-location hint now name `build.packageFiles` and the packages to list, and the `BUNKO_PACKAGE_RESOLVE` advice mentions it. See [packages that read their own files](https://github.com/sakajunquality/bunko/blob/main/docs/COMPILE.md#packages-that-read-their-own-files).
 
+`BUNKO_PACKAGE_RESOLVE` also recognizes calls through an alias of the module's own `require` (`const req = require`) and through parenthesized resolvers such as `(require).resolve("<package>")`, which were not reported before.
+
 This change adds no persisted format and leaves the cache identity of builds without `build.packageFiles` unchanged.
 
 # v0.13.0
