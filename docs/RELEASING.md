@@ -1,6 +1,6 @@
 # Release distribution and setup Action
 
-The current published release is **0.13.0**. The dedicated [Marketplace setup Action](https://github.com/marketplace/actions/setup-bunko) is versioned independently: setup-bunko v0.2.1 installs CLI v0.12.11 by default. The artifact is a bundled JavaScript CLI run by Bun. The published 0.13.0 CLI supports Linux/macOS runners and Bun `>=1.4.2 <1.6`, validated with 1.4.5 and 1.5.0. Bun 1.3.13 and later 1.3 patches can retain immutable v0.12.13, and Bun 1.4.0/1.4.1 users immutable v0.10.0; see [compatibility](COMPATIBILITY.md). Version 0.1.4 remains available for Bun 1.3.11/1.3.12. Native standalone executables remain future work. npm distribution is implemented through a separate [verified packaging workflow](NPM_DISTRIBUTION.md).
+The current published release is **0.13.0**. The dedicated [Marketplace setup Action](https://github.com/marketplace/actions/setup-bunko) is versioned independently: setup-bunko v0.3.0 installs CLI v0.13.0 by default. The artifact is a bundled JavaScript CLI run by Bun. The published 0.13.0 CLI supports Linux/macOS runners and Bun `>=1.4.2 <1.6`, validated with 1.4.5 and 1.5.0. Bun 1.3.13 and later 1.3 patches can retain immutable v0.12.13, and Bun 1.4.0/1.4.1 users immutable v0.10.0; see [compatibility](COMPATIBILITY.md). Version 0.1.4 remains available for Bun 1.3.11/1.3.12. Native standalone executables remain future work. npm distribution is implemented through a separate [verified packaging workflow](NPM_DISTRIBUTION.md).
 
 For maintainers, follow the [release checklist](RELEASE_CHECKLIST.md) for commit/tag guards, publication order, consumer verification and failure recovery.
 
@@ -30,7 +30,7 @@ Public release assets can be downloaded without repository credentials, subject 
 
 ## Use the setup Action
 
-Use the dedicated [setup-bunko Action](https://github.com/marketplace/actions/setup-bunko). Pin the Action to the reviewed v0.2.1 source commit; its default CLI is v0.12.11, independent of the Action's own release number:
+Use the dedicated [setup-bunko Action](https://github.com/marketplace/actions/setup-bunko). Pin the Action to the reviewed v0.3.0 source commit; its default CLI is v0.13.0, independent of the Action's own release number:
 
 ```yaml
 permissions:
@@ -39,14 +39,14 @@ steps:
   - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
     with:
       persist-credentials: false
-  - uses: sakajunquality/setup-bunko@2755935134d68e179ea281aa33a8f780ddb00c00 # v0.2.1
+  - uses: sakajunquality/setup-bunko@c46eb7583bdf5cf5c77895399e421199e3f27b9c # v0.3.0
     with:
       version: v0.13.0
       bun-version: 1.4.5
   - run: bunko version
 ```
 
-`version` may be omitted to use the CLI default recorded in that setup-bunko release. The wrapper forwards an explicit CLI version to the installer pinned in the bunko repository; its own v0.2.1 tag never selects CLI v0.2.1. Updating the CLI release does not change an existing wrapper release's default. Maintainers update the wrapper's implementation pin, CLI default, documentation and consumer tests together, then publish a separate Action release.
+`version` may be omitted to use the CLI default recorded in that setup-bunko release. The wrapper forwards an explicit CLI version to the installer pinned in the bunko repository; its own v0.3.0 tag never selects CLI v0.3.0. Updating the CLI release does not change an existing wrapper release's default. Maintainers update the wrapper's implementation pin, CLI default, documentation and consumer tests together, then publish a separate Action release.
 
 | Input | Default / purpose |
 | --- | --- |

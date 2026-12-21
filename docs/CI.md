@@ -10,7 +10,7 @@ steps:
   - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
     with:
       persist-credentials: false
-  - uses: sakajunquality/setup-bunko@2755935134d68e179ea281aa33a8f780ddb00c00 # v0.2.1
+  - uses: sakajunquality/setup-bunko@c46eb7583bdf5cf5c77895399e421199e3f27b9c # v0.3.0
     with:
       version: v0.13.0
       bun-version: 1.4.5
@@ -55,7 +55,7 @@ On GitHub Actions, set `cache: github` and the build Action persists the managed
 
 Replacing a Dockerfile and docker/build-push-action is covered instruction by instruction in [migrating from a Dockerfile](MIGRATING_FROM_DOCKERFILE.md).
 
-The dedicated setup-bunko v0.2.1 Action defaults to CLI v0.12.11 and Bun 1.4.5. Its version is independent of the CLI; an explicit `version` selects another published release; `version: latest` opts into the latest stable release with concrete-tag verification. It verifies checksums and signed provenance by default and requires `gh`. An optional `source-commit` constrains the attested source; leave it unset when changing CLI versions unless you also select the matching source digest. The existing `sakajunquality/bunko@...` entry point retains its automatic version resolution and provenance verification enabled by default on new revisions. See [setup inputs](RELEASING.md#use-the-setup-action), [compatibility behavior](RELEASING.md#existing-setup-entry-point), and [release provenance](RELEASE_PROVENANCE.md).
+The dedicated setup-bunko v0.3.0 Action defaults to CLI v0.13.0 and Bun 1.4.5. Its version is independent of the CLI; an explicit `version` selects another published release; `version: latest` opts into the latest stable release with concrete-tag verification. It verifies checksums and signed provenance by default and requires `gh`. An optional `source-commit` constrains the attested source; leave it unset when changing CLI versions unless you also select the matching source digest. The existing `sakajunquality/bunko@...` entry point retains its automatic version resolution and provenance verification enabled by default on new revisions. See [setup inputs](RELEASING.md#use-the-setup-action), [compatibility behavior](RELEASING.md#existing-setup-entry-point), and [release provenance](RELEASE_PROVENANCE.md).
 
 ## The GitHub Actions cache
 
