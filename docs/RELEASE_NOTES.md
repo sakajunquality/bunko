@@ -1,4 +1,4 @@
-# Unreleased
+# v0.14.0
 
 `bunko merge-layouts <dir> <dir>... [--oci-layout DIR] [--repo REPOSITORY --tag TAG]` combines per-platform layouts from `bunko build --push=false --oci-layout` into one multi-platform image index, for builds that must run on a host of each platform (`build.aot`, native install-time builds, per-platform tests). Platform manifests and the artifacts attached to them keep their digests, and per-platform builds of one source merge into the index a single multi-platform build produces. The merge fails unless the inputs agree on the image name, the index annotations (including the base image index) and every `org.bunko.*` identity label, such as the source digest, bunko version and toolchain. Provenance, which attests each input's own index, is restated for the merged index with the original statements embedded. `--report` writes a `merge-layouts` report (`merge-layouts-report` version 1). Every image built from this version carries a new label, `org.bunko.config.digest`, the digest of the target's effective configuration including command-line overrides and excluding the platform; the merge compares it, since the source digest covers files only. The label changes image config digests relative to earlier versions, as the version label already does. See [merging per-platform builds](https://github.com/sakajunquality/bunko/blob/main/docs/OPERATIONS.md#merging-per-platform-builds).
 
@@ -17,6 +17,8 @@ Data imports may name a file inside an installed package, such as `import manife
 Bun loads the target of a literal `require.resolve("<package>/font.woff")` as a module, so a target that is not JavaScript failed with `Unsupported or invalid executable syntax`. The error now names the file, the call that passes it to `require.resolve` and the `build.packageFiles` entry that relocates it.
 
 `build.aot` compiles the bundled JavaScript with an empty `tsconfig.json` instead of the project's. Bun's ahead-of-time compiler type-checks with the nearest `tsconfig.json`, and a project whose `compilerOptions.types` names a development package such as `bun-types` can fail there with TS2688, because the build tree installs production dependencies only. A failed AOT compile now quotes the compiler's first error and mentions the host libc requirement only when the output is about libc; it used to end every failure with that requirement.
+
+This release adds a command, a build setting and an image label, so it is a minor version. It adds one persisted format, `merge-layouts-report` version 1, and changes no existing one. The packing identities (`tar-gzip-v4` on Bun 1.4, `tar-gzip-v5` on Bun 1.5) are unchanged; image config digests change because of the new `org.bunko.config.digest` label, and application cache entries from earlier releases are not reused because the builder identity is part of the key. The supported Bun range stays `>=1.4.2 <1.6`, and the CLI is prepared with Bun 1.4.5.
 
 # v0.13.0
 

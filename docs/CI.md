@@ -41,7 +41,7 @@ When each platform has to be built on a host of that platform, for example with 
 
 ```yaml
 env:
-  BUNKO_VERSION: vX.Y.Z # a release that has merge-layouts; the same in every job
+  BUNKO_VERSION: v0.14.0 # merge-layouts needs v0.14.0 or later; the same in every job
   IMAGE: ghcr.io/OWNER/APP # lowercase
 jobs:
   build:
@@ -86,7 +86,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
 ```
 
-`merge-layouts` is available from the release after v0.13.0, and every job has to use the same CLI version, because the merge compares the bunko version of the builds. The repository name must be lowercase, which `github.repository` does not guarantee. The layouts travel as tar archives so that they arrive exactly as written; artifact upload does not preserve file permissions. Pin the upload and download Actions to commits as the other examples do. The build Action builds every platform in one job and has no merge input; use the CLI as shown.
+`merge-layouts` is available from v0.14.0, and every job has to use the same CLI version, because the merge compares the bunko version of the builds. The repository name must be lowercase, which `github.repository` does not guarantee. The layouts travel as tar archives so that they arrive exactly as written; artifact upload does not preserve file permissions. Pin the upload and download Actions to commits as the other examples do. The build Action builds every platform in one job and has no merge input; use the CLI as shown.
 
 ## Job summary
 

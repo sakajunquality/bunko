@@ -24,7 +24,7 @@ The initial contract supports standalone bundle targets with explicit runtime ex
 
 ## Merging per-platform builds
 
-Some builds have to run one platform at a time, each on a host of that platform: `build.aot` cannot cross-compile, a dependency may build native code at install time, or each platform is tested on real hardware before publication. `merge-layouts` combines the resulting layouts into one multi-platform image:
+Some builds have to run one platform at a time, each on a host of that platform: `build.aot` cannot cross-compile, a dependency may build native code at install time, or each platform is tested on real hardware before publication. `merge-layouts`, added in bunko 0.14.0, combines the resulting layouts into one multi-platform image:
 
 ```sh
 # on a linux/amd64 host
