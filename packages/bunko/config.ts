@@ -368,7 +368,8 @@ export async function loadProject(options: BuildOptions, workspace?: Workspace):
     const names = Object.keys(entrypoints).sort();
     if (!names.length || names.some((name) => !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(name)) || new Set(names.map((name) => name.toLowerCase())).size !== names.length) throw new Error("entrypoints requires unique names containing letters, numbers, underscores or hyphens");
     if (config.entrypoint !== undefined) throw new Error("Use entrypoint or named entrypoints, not both");
-    if (mode === "compile") throw new Error("Named entrypoints require bundle mode or source mode");
+    // Compile mode emits one executable, so name the single-entry form or the way to split several.
+    if (mode === "compile") throw new Error(`Named entrypoints require bundle mode or source mode; ${names.length === 1 ? `compile mode takes a single file: use "entrypoint": ${JSON.stringify(entrypoints[names[0]!])}` : "compile mode takes a single \"entrypoint\": build each one as its own compile-mode target, or dispatch on process.argv inside one entrypoint"}`);
     defaultEntrypoint ??= names.length === 1 ? names[0] : undefined;
     if (!defaultEntrypoint || !Object.hasOwn(entrypoints, defaultEntrypoint)) throw new Error("Select a defaultEntrypoint from entrypoints");
     const outputs = new Set<string>();
