@@ -184,6 +184,13 @@ export function resolveReferences(code: string, file: string, kept: (specifier: 
     if (written && memberTargets(written).some((target) => ["resolve", "require"].includes(member(target)?.name ?? ""))) resolveOverridden = true;
     if (is(node, "UpdateExpression") && is(unwrap(node.argument), "Identifier")) write(node, (unwrap(node.argument) as { name: string }).name);
     if ((is(node, "ForOfStatement") || is(node, "ForInStatement")) && !is(node.left, "VariableDeclaration")) for (const name of targets(node.left)) write(node, name);
+    // A parameter is a declaration too: a var of the same name shares its binding and its value from the caller.
+    if (is(node, "FunctionDeclaration") || is(node, "FunctionExpression") || is(node, "ArrowFunctionExpression") || is(node, "ObjectMethod") || is(node, "ClassMethod") || is(node, "ClassPrivateMethod")) {
+      for (const name of node.params.flatMap((param) => targets(is(param, "TSParameterProperty") ? param.parameter : param))) {
+        const scope = binding(node.body, name);
+        if (scope) { const counts = declarations.get(scope) ?? declarations.set(scope, new Map()).get(scope)!; counts.set(name, (counts.get(name) ?? 0) + 1); }
+      }
+    }
     // A function-scoped binding can be declared more than once, and every further declaration may write it.
     if (is(node, "VariableDeclarator")) for (const name of targets(node.id)) {
       const scope = binding(node, name);
@@ -207,10 +214,15 @@ export function resolveReferences(code: string, file: string, kept: (specifier: 
   /** The call's result is what a `require(...)`, `import.meta.require(...)` or `import(...)` loads. */
   /** A callee that loads code: `import()`, a require function, `<object>.require`, a resolver, or an alias of any of them. */
   const loader = (callee: Node | null | undefined, at: Node) => is(callee, "Import") || (is(callee, "Identifier") ? /^_*require$/.test(callee.name) || marked(created, at, callee.name) || marked(requireAliases, at, callee.name) : (callee ? member(callee)?.name === "require" : false));
+  /** The call lies anywhere within what a loader loads, such as one branch of a conditional. */
   const loads = (node: Node, ancestors: Node[]) => {
-    const { parent } = effectiveParent(node, ancestors);
-    return is(parent, "ImportExpression") ? unwrap(parent.source) === node
-      : (is(parent, "CallExpression") || is(parent, "OptionalCallExpression")) && unwrap(parent.arguments[0]) === node && loader(unwrap(parent.callee), parent);
+    let child = node;
+    for (let index = ancestors.length - 1; index >= 0; child = ancestors[index--]!) {
+      const ancestor = ancestors[index]!;
+      if (is(ancestor, "ImportExpression") && ancestor.source === child) return true;
+      if ((is(ancestor, "CallExpression") || is(ancestor, "OptionalCallExpression")) && ancestor.arguments[0] === child && loader(unwrap(ancestor.callee), ancestor)) return true;
+    }
+    return false;
   };
   function visit(node: Node, ancestors: Node[]) {
     if (is(node, "CallExpression") || is(node, "OptionalCallExpression")) {

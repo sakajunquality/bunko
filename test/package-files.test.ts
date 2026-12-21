@@ -188,6 +188,9 @@ test("resolver aliases of require and wrapped resolvers are recognized", () => {
   // An alias inherits the uncertainty of what it copies, and declaration order does not matter.
   expect(resolveReferences('let r = require; r = other; const q = r; q.resolve("p");\n', "x.js", () => false).map(({ local }) => local)).toEqual([false]);
   expect(resolveReferences('function f() { const load = r; return load.resolve("q"); }\nconst r = require;\n', "x.js", () => false).map(({ local }) => local)).toEqual([true]);
+  // A resolve anywhere inside what a loader loads stays, and a parameter is another possible value of a var alias.
+  expect(resolveReferences('const req = require; require(flag ? req.resolve("r") : "node:path");\n', "x.js", () => false).map(({ loaded }) => loaded)).toEqual([true]);
+  expect(resolveReferences('function locate(req) { if (!req) { var req = require; } return req.resolve("s"); }\n', "x.js", () => false).map(({ local }) => local)).toEqual([false]);
   // A CommonJS module may replace its own require.
   expect(resolveReferences('require = require("node:module").createRequire("/elsewhere/index.js");\nrequire.resolve("f");\n', "x.js", () => false).map(({ local }) => local)).toEqual([false]);
 });
