@@ -1,6 +1,6 @@
 # Prepared bases and offline builds
 
-rc.4 and later support explicit base preparation and bounded offline builds. The immutable rc.3 distribution does not include these commands.
+Bunko supports explicit base preparation and bounded offline builds.
 
 Prepare complete base images while connected:
 

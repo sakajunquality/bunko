@@ -27,7 +27,7 @@ These YAML files are configuration examples, not claims of live execution on eve
 
 The release workflow explicitly dispatches container packaging after uploading all assets; it does not rely on a release event created by `GITHUB_TOKEN` triggering another workflow. Manual dispatch is also supported on main. Dispatch runs in a separate job so it can be retried without recreating a release. A successful release workflow confirms dispatch, not container publication; check the linked CLI container workflow before using the image. The container uses the reviewed recipe at the dispatched main commit, even when packaging an older CLI release; its attestation records that recipe commit separately from the verified CLI release.
 
-The publication workflow refuses to replace an existing version tag. It uploads a candidate by digest with BuildKit SBOM/provenance metadata, validates both platform builders and their compiled applications, generates and verifies the GitHub index attestation against the repository/workflow/source identity, then promotes those unchanged bytes to the version tag. rc.3's CLI is pinned to its independently verified checksum; later CLI releases require their release provenance bundle.
+The publication workflow refuses to replace an existing version tag. It uploads a candidate by digest with BuildKit SBOM/provenance metadata, validates both platform builders and their compiled applications, generates and verifies the GitHub index attestation against the repository/workflow/source identity, then promotes those unchanged bytes to the version tag. Each CLI release must carry its release provenance bundle.
 
 Verify the published index using its recorded digest and the source ref/commit of the container workflow run:
 

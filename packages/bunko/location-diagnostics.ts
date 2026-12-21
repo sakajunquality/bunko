@@ -45,7 +45,7 @@ export function moduleLocations(code: string, file: string, analysis?: () => Sou
 
 const moduleBuiltin = (node: Node | null | undefined) => ["module", "node:module"].includes(stringValue(node) ?? "");
 
-/** Literal `require.resolve("<package>")` calls for bare specifiers, through the module's own `require` or one made by node:module's `createRequire`; `kept` names specifiers that still resolve at run time (builtins and runtime externals). Advisory syntax analysis only. */
+/** Literal `require.resolve("<package>")` calls for bare specifiers, through the module's own `require`, one made by node:module's `createRequire`, or Bun's `import.meta.require` (which the bundler's `__require` helper aliases); `kept` names specifiers that still resolve at run time (builtins and runtime externals). Advisory syntax analysis only. */
 export function packageResolves(code: string, file: string, kept: (specifier: string) => boolean, analysis?: () => SourceFile): ResolveWarning[] {
   // Escaped identifiers also need parsing, even when their spelling hides the call.
   if (!/resolve|\\/.test(code)) return [];
@@ -72,7 +72,10 @@ export function packageResolves(code: string, file: string, kept: (specifier: st
     }
     forEachChild(node, imports);
   })(source);
+  /** `import.meta.require`: Bun's module-relative resolver, and what its bundler assigns to `__require` for the bun target. */
+  const metaRequire = (node: Node | null | undefined) => { const access = node ? member(node) : undefined; return access?.name === "require" && is(access.base, "MetaProperty") && access.base.meta.name === "import" && access.base.property.name === "meta"; };
   (function collect(node: Node) {
+    if (is(node, "VariableDeclarator") && is(node.id, "Identifier") && metaRequire(node.init)) mark(created, node, node.id.name);
     if (is(node, "VariableDeclarator") && is(node.id, "Identifier") && is(node.init, "CallExpression")) {
       const callee = node.init.callee, access = member(callee);
       if (is(callee, "Identifier") ? marked(factories, node.init, callee.name) : access?.name === "createRequire" && (is(access.base, "Identifier") ? marked(modules, node.init, access.base.name) : requiresModule(access.base))) mark(created, node, node.id.name);
@@ -83,8 +86,8 @@ export function packageResolves(code: string, file: string, kept: (specifier: st
   function visit(node: Node) {
     if (is(node, "CallExpression") || is(node, "OptionalCallExpression")) {
       const access = member(node.callee), specifier = stringValue(node.arguments[0]);
-      if (access?.name === "resolve" && is(access.base, "Identifier") && specifier !== undefined && specifier.length <= 512 && /^(?:@[a-zA-Z0-9_.-]+\/)?[a-zA-Z0-9_.-]+(?:\/[^\x00-\x1f\\]*)?$/.test(specifier) && !specifier.startsWith(".") && !kept(specifier) && !found.has(specifier)) {
-        if (binding(node, access.base.name) ? marked(created, node, access.base.name) : access.base.name === "require") {
+      if (access?.name === "resolve" && (is(access.base, "Identifier") || metaRequire(access.base)) && specifier !== undefined && specifier.length <= 512 && /^(?:@[a-zA-Z0-9_.-]+\/)?[a-zA-Z0-9_.-]+(?:\/[^\x00-\x1f\\]*)?$/.test(specifier) && !specifier.startsWith(".") && !kept(specifier) && !found.has(specifier)) {
+        if (!is(access.base, "Identifier") || (binding(node, access.base.name) ? marked(created, node, access.base.name) : access.base.name === "require")) {
           const point = node.loc!.start;
           found.set(specifier, { code: "BUNKO_PACKAGE_RESOLVE", file, line: point.line, column: point.column + 1, specifier });
         }
@@ -121,7 +124,8 @@ export function locationPackages(flagged: Iterable<string>, declared: Iterable<s
 }
 
 /** One actionable sentence naming the declared dependencies to externalize, or undefined when no dependency package was flagged. */
-export function locationHint(packages: LocationPackage[] | undefined): string | undefined {
+/** Compile mode has no node_modules to keep a package in, so its advice names what works there instead of bunko.external. */
+export function locationHint(packages: LocationPackage[] | undefined, compile = false): string | undefined {
   if (!packages?.length) return undefined;
   const externals = new Set<string>(), reached = new Map<string, string[]>(), unknown: string[] = [];
   for (const item of packages) {
@@ -131,7 +135,9 @@ export function locationHint(packages: LocationPackage[] | undefined): string | 
   }
   const quoted = (names: Iterable<string>) => [...names].sort().map((name) => JSON.stringify(name)).join(", ");
   const parts: string[] = [];
-  if (externals.size) parts.push(`Add ${quoted(externals)} to bunko.external so ${externals.size === 1 ? "it stays" : "they stay"} in node_modules with ${externals.size === 1 ? "its" : "their"} module-relative files${reached.size ? ` (${[...reached].map(([via, names]) => `${names.join(", ")} reached through ${via}`).join("; ")})` : ""}`);
+  const through = reached.size ? ` (${[...reached].map(([via, names]) => `${names.join(", ")} reached through ${via}`).join("; ")})` : "";
+  if (compile) return `${quoted(new Set([...externals, ...unknown]))} ${externals.size + unknown.length === 1 ? "reads" : "read"} files relative to ${externals.size + unknown.length === 1 ? "its" : "their"} own location${through}, and a compiled executable has no node_modules to keep ${externals.size + unknown.length === 1 ? "it" : "them"} in (compile mode rejects bunko.external). Ship the files with bunko.assets or bunko.assetMappings and read them from that path, or build this application in bundle or source mode`;
+  if (externals.size) parts.push(`Add ${quoted(externals)} to bunko.external so ${externals.size === 1 ? "it stays" : "they stay"} in node_modules with ${externals.size === 1 ? "its" : "their"} module-relative files${through}`);
   if (unknown.length) parts.push(`${quoted(unknown)} ${unknown.length === 1 ? "is" : "are"} flagged inside node_modules without a declared dependency path; externalize the declared dependency that loads ${unknown.length === 1 ? "it" : "them"}`);
   return parts.join(". ");
 }

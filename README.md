@@ -13,7 +13,7 @@ Point bunko at a Bun project and it installs the locked dependencies, bundles th
 
 ## Quick start
 
-You need [Bun](https://bun.sh) `>=1.3.13 <1.4 || >=1.4.2 <1.6` on Linux or macOS, and a project whose `package.json` names an entrypoint:
+You need [Bun](https://bun.sh) `>=1.4.2 <1.6` on Linux or macOS, and a project whose `package.json` names an entrypoint:
 
 ```json
 {

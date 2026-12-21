@@ -11,7 +11,7 @@ import { assertToolchain, type ToolchainRequirements } from "./toolchain-policy.
 import { inspectAssetMappings, normalizeAssetContexts, type AssetMapping } from "./asset-contexts.ts";
 import { join } from "node:path";
 import { VERSION, type BuildOptions } from "./config.ts";
-import { assertLockToolchain, dependencyPlan } from "./deps.ts";
+import { dependencyPlan } from "./deps.ts";
 import { selectToolchain } from "./toolchain.ts";
 import type { FileMode } from "../oci/tar.ts";
 import type { Platform } from "../oci/types.ts";
@@ -117,10 +117,7 @@ function lockedPackageNames(lock: Record<string, unknown> | undefined): Set<stri
 
 export async function doctor(options: BuildOptions) {
   const config = await checkConfig(options), toolchain = await selectToolchain(options.bunPath);
-  for (const project of config.targets) {
-    assertToolchain(project.toolchainRequirements, toolchain);
-    assertLockToolchain({ lock: { lockfileVersion: project.lockfileVersion } }, toolchain);
-  }
+  for (const project of config.targets) assertToolchain(project.toolchainRequirements, toolchain);
   return { ...config, toolchain: { version: toolchain.version, revision: toolchain.revision, path: toolchain.path },
     host: { os: process.platform, architecture: process.arch, runtime: Bun.version },
     optionalTools: Object.fromEntries(["docker", "kubectl", "cosign", "gpgv"].map((name) => [name, Boolean(Bun.which(name === "cosign" ? options.cosignPath ?? name : name))])),

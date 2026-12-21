@@ -16,9 +16,9 @@ OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
 TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 
-## @babel/parser 7.29.14
+## @babel/parser 7.29.19
 
-Source: https://github.com/babel/babel/tree/v7.29.14/packages/babel-parser
+Source: https://github.com/babel/babel/tree/v7.29.19/packages/babel-parser
 
 Copyright (C) 2012-2014 by various contributors (see AUTHORS)
 
@@ -1859,7 +1859,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ## Babel AST visitor dependencies
 
-@babel/types 7.29.15, @babel/helper-string-parser 7.29.20, @babel/helper-validator-identifier 7.29.7
+@babel/types 7.29.20, @babel/helper-string-parser 7.29.20, @babel/helper-validator-identifier 7.29.20
 
 Source: https://github.com/babel/babel
 

@@ -240,10 +240,6 @@ export async function dependencyPlan(project: Project, root: string, validateCre
   return { npmCertificate: certificate ?? await npmCertificate(workspace?.directory ?? project.directory, validateCredentials), installPolicy, manifest, workspace, workspaceSources, lock, npmrc, registry: resolution.registry ?? "https://registry.npmjs.org", resolution, patches };
 }
 
-export function assertLockToolchain(plan: Pick<DependencyPlan, "lock">, toolchain: Toolchain): void {
-  if (plan.lock?.lockfileVersion === 2 && !Bun.semver.satisfies(toolchain.version, ">=1.4.2")) throw new Error("bun.lock version 2 requires Bun >=1.4.2; select a compatible --bun-path");
-}
-
 /**
  * Bun filter values are patterns, not literal paths: `*` globs, a leading `!`
  * negates, and a trailing `...` selects a package's dependency relations, so a
@@ -290,7 +286,6 @@ export function buildDependencyFilters(plan: DependencyPlan, targetPath: string)
 
 export async function installDependencies(root: string, plan: DependencyPlan, toolchain: Toolchain, target?: Platform, cacheDirectory?: string, offline = false, filters?: string[]): Promise<void> {
   if (!plan.lock) return;
-  assertLockToolchain(plan, toolchain);
   if (offline) throw new Error("Offline dependency installation is unavailable; prepare matching application/dependency caches while online");
   const concurrency = installConcurrency(plan.installPolicy ?? {});
   const config = join(root, OUTPUT_DIRECTORY, "install.toml");

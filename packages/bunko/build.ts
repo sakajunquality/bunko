@@ -56,11 +56,8 @@ import { media, type BaseImage, type Descriptor, type Digest, type Layer, type P
 import { epoch, loadProject, VERSION, type BuildOptions, type Project } from "./config.ts";
 import { platformKey } from "./platforms.ts";
 import { assetEntries, assertNoLayerCollision, fileEntries, hashFile, snapshot, OUTPUT_DIRECTORY } from "./files.ts";
-import { bunDeprecation, deprecatedBunVersion } from "./bun-version.ts";
-/** Log sinks that already carried the Bun 1.3 toolchain notice; a sink belongs to one invocation. */
-const toolchainNoticed = new WeakSet<(message: string) => void>();
 import { bundle, selectToolchain, unresolvedBundleImport, type Toolchain } from "./toolchain.ts";
-import { assertLockToolchain, buildDependencyFilters, bundleOutsideBuildScope, dependencyInputs, dependencyPlan, installDependencies, runtimeEntries, type InventoryEntry, type NativeBinary, type DependencyPlan } from "./deps.ts";
+import { buildDependencyFilters, bundleOutsideBuildScope, dependencyInputs, dependencyPlan, installDependencies, runtimeEntries, type InventoryEntry, type NativeBinary, type DependencyPlan } from "./deps.ts";
 import { workspaceAt } from "./workspace.ts";
 import { byteSize, closureCoversTarget, closureDuplicates, dependencyClosure, closureDirectory, closurePlanInputs, closureStrategy, type ClosureDuplicate, type ClosurePackage } from "./closure.ts";
 import { workspaceRuntime, workspaceDirectory } from "./workspace-runtime.ts";
@@ -586,7 +583,7 @@ async function prepareBuild(options: BuildOptions, context: BuildContext): Promi
           if (application.locations.total) log(`${locationMessage}\n`);
           for (const warning of application.locations.warnings) log(`${warning.code} ${warning.file}:${warning.line}:${warning.column} (${warning.expression})\n`);
           if (application.locations.total > application.locations.warnings.length) log(`BUNKO_MODULE_LOCATION: ${application.locations.total - application.locations.warnings.length} additional warnings omitted\n`);
-          const hint = locationHint(application.locations.packages);
+          const hint = locationHint(application.locations.packages, project.mode === "compile");
           if (hint) log(`${hint}\n`);
           const resolves = application.locations.resolves;
           if (resolves) {
@@ -869,11 +866,7 @@ export async function prepareTargets(options: BuildOptions, single = false, sour
       mapped.set(project.directory, staged);
     }
     const plan = vendored ? vendoredPlan(projects[0]!) : await dependencyPlan(projects[0]!, source, true, installCertificate), toolchain = await selectToolchain(options.bunPath);
-    // The CLI already warns when it runs on Bun 1.3 itself; this covers a 1.3 toolchain selected from a newer host.
-    // resolve and apply prepare each project group separately with one shared log: say it once per invocation.
-    if (options.log && deprecatedBunVersion(toolchain.version) && !deprecatedBunVersion(Bun.version) && !toolchainNoticed.has(options.log)) { toolchainNoticed.add(options.log); options.log(`Selected toolchain: ${bunDeprecation}\n`); }
     for (const host of new Set(Object.values(plan.resolution).map((value) => new URL(value).host))) if (host !== "registry.npmjs.org") options.log?.(`Using configured npm registry host ${host}\n`);
-    assertLockToolchain(plan, toolchain);
     for (const project of projects) assertToolchain(project.toolchainRequirements, toolchain);
     const toolchainDigest = await hashFile(toolchain.path), builder = await builderIdentity();
     // A vendored build reads neither the root lock nor bunfig.toml, so changing them alone does not make its source dirty.

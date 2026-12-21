@@ -13,7 +13,7 @@ import { selectToolchain } from "../packages/bunko/toolchain.ts";
 import { BlobStore } from "../packages/oci/blob-store.ts";
 import { packLayer, tar } from "../packages/oci/tar.ts";
 import { extractDependencies } from "../packages/oci/extract.ts";
-import { baseLayout, project, temporary, hostNotice } from "./helpers.ts";
+import { baseLayout, project, temporary } from "./helpers.ts";
 import { dependencyFixture } from "./dependency-fixture.ts";
 import { runImage } from "./run-image.ts";
 import { MockRegistry } from "./mock-registry.ts";
@@ -186,7 +186,7 @@ for (const validate of ["strict", "warn", "ignore", "true", "false"]) test(`appl
   await writeFile(kubectl, `#!${process.execPath}\nif(process.argv[2] === "get") process.exit(0);await Bun.stdin.text();console.log(JSON.stringify(process.argv.slice(2)));`, { mode: 0o755 });
   const child = Bun.spawn([process.execPath, "packages/bunko/cli.ts", "apply", "-f", input, "--context", root, "--kubectl-path", kubectl, `--validate=${validate}`], { stdout: "pipe", stderr: "pipe" });
   const [stdout, stderr, exit] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
-  expect(stderr).toBe(hostNotice); expect(exit).toBe(0); expect(JSON.parse(stdout)).toContain(`--validate=${validate}`);
+  expect(stderr).toBe(""); expect(exit).toBe(0); expect(JSON.parse(stdout)).toContain(`--validate=${validate}`);
 });
 
 test("preflight displays bounded redacted diagnostics without copying them into either report", async () => {

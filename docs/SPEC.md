@@ -4,7 +4,7 @@
 
 ## 1. Scope
 
-Bundle standalone and workspace Bun applications, compose them with base images, and publish to OCI Registries, export complete OCI layouts or Docker archives, or load into Docker/kind. Supported Bun range: `>=1.3.13 <1.4 || >=1.4.2 <1.6`; CI covers 1.3.13, 1.4.5 and 1.5.0. Bun 1.3 is deprecated: it is still accepted, but every command other than `--help` and `version` first writes `bunko: warning: Bun 1.3 support is deprecated and will be removed in a future bunko release; upgrade to Bun 1.4.2 or later.` to stderr (a `{"schemaVersion":1,"type":"warning","message":…}` line under `--progress json`), and a build whose selected toolchain is Bun 1.3 on a newer host logs the same notice. Stdout is unchanged. The distributed `dist/bunko.js` has no external npm runtime dependencies. Its pinned YAML and Babel syntax parsers are bundled with their licenses; see [PARSER.md](PARSER.md).
+Bundle standalone and workspace Bun applications, compose them with base images, and publish to OCI Registries, export complete OCI layouts or Docker archives, or load into Docker/kind. Supported Bun range: `>=1.4.2 <1.6`; CI covers 1.4.5 and 1.5.0. A host or selected toolchain outside the range, including Bun 1.3, fails before registry access. The distributed `dist/bunko.js` has no external npm runtime dependencies. Its pinned YAML and Babel syntax parsers are bundled with their licenses; see [PARSER.md](PARSER.md).
 
 A build can target `linux/amd64` and `linux/arm64` together. An omitted arm64 variant means v8. Platforms have a stable index order. Building never executes target binaries or emulators. Docker archives, local/kind loading, and `--no-index` require one platform.
 
@@ -72,7 +72,7 @@ Supported `package.json.bunko` configuration; all fields are optional:
   "entrypoint": "src/server.ts",
   "mode": "bundle",
   "imageName": "hello",
-  "base": "oven/bun:1.3.13-slim",
+  "base": "oven/bun:1.4.5-slim",
   "platforms": ["linux/amd64", "linux/arm64"],
   "external": ["@node-rs/xxhash"],
   "deps": {"strategy": "production", "undeclaredImports": "warn", "acknowledgedImports": []},
@@ -306,15 +306,15 @@ Reserved destinations, collision rules, mode handling and system font validation
 
 ## Build telemetry
 
-`--otel` explicitly enables bounded OTLP/HTTP JSON metrics and traces for build, resolve and apply. Standard OTel variables alone never enable transmission. Stage boundaries are shared with progress events and local report timings; target identities are replaced with invocation-local numbers in exported traces. Supported configuration, signal definitions, privacy limits, export deadlines and Collector interoperability are defined in [TELEMETRY.md](TELEMETRY.md). This feature is included starting with rc.3.
+`--otel` explicitly enables bounded OTLP/HTTP JSON metrics and traces for build, resolve and apply. Standard OTel variables alone never enable transmission. Stage boundaries are shared with progress events and local report timings; target identities are replaced with invocation-local numbers in exported traces. Supported configuration, signal definitions, privacy limits, export deadlines and Collector interoperability are defined in [TELEMETRY.md](TELEMETRY.md).
 
 ### Compile output boundary
 
 Compile mode currently accepts a single emitted JavaScript server entrypoint. Literal dynamic imports that Bun includes in that output are supported. Builds that emit additional files, including HTML routes, browser JavaScript and CSS, fail before compilation with `Compile mode requires a single JavaScript output`. Use bundle mode for those applications. This avoids deleting assets that the recompiled server still references; compile mode does not yet compile HTML routes directly from source. External sourcemaps remain unsupported in compile mode.
 
-## Additions in rc.4
+## Source mode, shared configuration and offline builds
 
-The current source contract additionally includes [source-preserving packaging](SOURCE_MODE.md), [explicit workspace defaults, local toolchain requirements, runtime arguments, asset exclusions/modes and application CA certificates](CONFIGURATION.md), and [prepared base layouts with bounded offline builds](OFFLINE.md). These focused specifications define the corresponding configuration and validation boundaries. The immutable rc.3 release does not include these additions.
+The current source contract additionally includes [source-preserving packaging](SOURCE_MODE.md), [explicit workspace defaults, local toolchain requirements, runtime arguments, asset exclusions/modes and application CA certificates](CONFIGURATION.md), and [prepared base layouts with bounded offline builds](OFFLINE.md). These focused specifications define the corresponding configuration and validation boundaries.
 
 Source mode preserves the sanitized source tree and the production dependency topology, supports computed runtime imports, and invokes Bun with `--no-install`. It rejects bundler options, invocation defines, closure and shared dependency strategies. Runtime argument arrays precede the source entrypoint; compiled applications embed the execution-only runtime option subset and keep ordinary application arguments separate (see COMPILE.md).
 
@@ -324,11 +324,11 @@ Source mode preserves the sanitized source tree and the production dependency to
 
 Generated layers only synthesize parent directory entries within their declared application or asset destination roots. Ancestors above those roots retain the base image's ownership and permissions, including `/tmp`'s sticky bit. Runtime injection writes its files without synthesizing ancestor directory metadata. Explicit directory entries still describe application-owned directories. Layer appliers create missing parent directories using their normal extraction rules. Imported dependency artifacts are extracted, validated and repacked with current ownership rules before use; their original tar metadata is never attached directly. All ancestor paths remain subject to collision validation, even when omitted from the tar. Each archive path component is limited to 255 UTF-8 bytes; longer complete paths use PAX records.
 
-This serialization change uses `tar-gzip-v4` cache identities; previous layer cache records are not reused. A CLI running on Bun 1.5 or later uses `tar-gzip-v5` instead: Bun 1.5 replaced its zlib, so the same tar (and `diffId`) compresses to different gzip bytes and a different layer digest than on Bun 1.3/1.4. The packing identity follows the Bun that runs the CLI, not the `--bun-path` toolchain; layer cache records are not shared between the two, and the `org.bunko.pack.format` label records which one produced an image. Base layer descriptor annotations are preserved. OCI layout image references are fully qualified (`bunko.local/<name>:<first-tag>` for local builds), so containerd-backed importers can address the imported image. See the [OCI layer application rules](https://github.com/opencontainers/image-spec/blob/main/layer.md#changeset-over-existing-files) for directory attribute replacement semantics.
+This serialization change uses `tar-gzip-v4` cache identities; previous layer cache records are not reused. A CLI running on Bun 1.5 or later uses `tar-gzip-v5` instead: Bun 1.5 replaced its zlib, so the same tar (and `diffId`) compresses to different gzip bytes and a different layer digest than on Bun 1.4. The packing identity follows the Bun that runs the CLI, not the `--bun-path` toolchain; layer cache records are not shared between the two, and the `org.bunko.pack.format` label records which one produced an image. Base layer descriptor annotations are preserved. OCI layout image references are fully qualified (`bunko.local/<name>:<first-tag>` for local builds), so containerd-backed importers can address the imported image. See the [OCI layer application rules](https://github.com/opencontainers/image-spec/blob/main/layer.md#changeset-over-existing-files) for directory attribute replacement semantics.
 
 ### Base filesystem compatibility
 
-Changes after rc.4 require the application workdir to be absent or an empty directory in the base. Symlink/non-directory ancestors and any existing descendants are rejected before runtime downloads or dependency installation. Choose a clean runtime base or a different empty workdir; Bunko does not remove earlier application files with whiteouts or infer which base files are safe to inherit. Files elsewhere in the base remain part of the image.
+The application workdir must be absent or an empty directory in the base. Symlink/non-directory ancestors and any existing descendants are rejected before runtime downloads or dependency installation. Choose a clean runtime base or a different empty workdir; Bunko does not remove earlier application files with whiteouts or infer which base files are safe to inherit. Files elsewhere in the base remain part of the image.
 
 All generated asset destinations are checked against base entry types and parent links, including directories implied by descendant tar entries. Explicit regular-file replacements at asset destinations remain supported; directory/file replacement and writes through base symlinks are rejected. Generated-layer collision checks remain separate.
 

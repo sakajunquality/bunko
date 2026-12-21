@@ -98,23 +98,29 @@ def main():
             if len(members) != len(names) or names - {"package/bunko.sh"} != expected or not all(m.isfile() for m in members):
                 raise RuntimeError("Unexpected npm package members; inspect current packaging before adapting the helper")
             cli_hash = hashlib.sha256(tar.extractfile("package/bunko.js").read()).hexdigest()
+            launcher_hash = hashlib.sha256(tar.extractfile("package/bunko.sh").read()).hexdigest() if launcher else None
             metadata = json.load(tar.extractfile("package/package.json"))
         if metadata.get("version") != selected or metadata.get("name") != package:
             raise RuntimeError("Published package identity mismatch")
         if metadata.get("scripts") or metadata.get("dependencies") or metadata.get("bin") != {"bunko": "bunko.sh" if launcher else "bunko.js"}:
             raise RuntimeError("Unexpected executable mapping, scripts or runtime dependencies")
-        return cli_hash
+        return cli_hash, launcher_hash
 
     hashes = {args.version: verified_package(args.version, args.integrity),
               args.previous: verified_package(args.previous, args.previous_integrity)}
-    if hashes[args.version] != args.cli_sha256:
+    if hashes[args.version][0] != args.cli_sha256:
         raise RuntimeError("Published CLI hash mismatch")
 
     def check_installed(directory, selected):
         installed = directory / "node_modules/@sakajunquality/bunko/bunko.js"
         executable = directory / "node_modules/.bin/bunko"
-        if executable.resolve() not in (installed.resolve(), installed.with_name("bunko.sh").resolve()) or hashlib.sha256(installed.read_bytes()).hexdigest() != hashes[selected]:
+        cli_hash, launcher_hash = hashes[selected]
+        # The executable is what the verified package maps it to, and every installed byte it runs matches that tarball.
+        target = installed.with_name("bunko.sh") if launcher_hash else installed
+        if executable.resolve() != target.resolve() or hashlib.sha256(installed.read_bytes()).hexdigest() != cli_hash:
             raise RuntimeError("Installed executable differs from verified release bytes")
+        if launcher_hash and hashlib.sha256(target.read_bytes()).hexdigest() != launcher_hash:
+            raise RuntimeError("Installed launcher differs from verified release bytes")
         return str(executable)
 
     consumer = root / "npm"
@@ -149,7 +155,7 @@ def main():
             raise RuntimeError("bunx version mismatch")
         selectors[selector] = resolved
     report = dict(status="passed", version=args.version, integrity=args.integrity,
-                  previousIntegrity=args.previous_integrity, cliSha256=hashes[args.version],
+                  previousIntegrity=args.previous_integrity, cliSha256=hashes[args.version][0],
                   members=sorted(expected), upgradeRollback=sequence, audit=audit,
                   selectors=selectors, bunx="verified local package; --no-install", bunInstall=args.version)
     destination = root / "verification.json"

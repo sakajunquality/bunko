@@ -161,7 +161,7 @@ export async function bundle(project: Project, toolchain: Toolchain, root: strin
       return value <= 0x10ffff ? String.fromCodePoint(value) : escape;
     });
     if (prefixes.some((prefix) => code.includes(prefix) || decoded.includes(prefix))) {
-      const hint = locationHint(locations.packages);
+      const hint = locationHint(locations.packages, project.mode === "compile");
       throw new Error(`Bundle contains a build snapshot path in ${relative(outdir, resolve(outdir, path))}. ${hint ?? "Use source mode or an explicit runtime asset root"}. Module-location warnings cannot waive embedded build paths.`);
     }
   }

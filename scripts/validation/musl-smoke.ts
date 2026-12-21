@@ -9,7 +9,6 @@ const bare = "alpine@sha256:28bd5fe8b56d1bd048e5babf5b10710ebe0bae67db86916198a6
 const glibc = "gcr.io/distroless/base-debian12@sha256:7f0c72cd138b442ae0deeb69c08b1acf5525439ba251a49ad93c320a061567e5";
 /** Official Alpine images per pinned release: an existing-runtime check needs the base's Bun to equal the host toolchain. */
 const alpine: Record<string, string> = {
-  "1.3.13": "oven/bun@sha256:4de475389889577f346c636f956b42a5c31501b654664e9ae5726f94d7bb5349",
   "1.4.2": base,
   "1.4.4": "oven/bun@sha256:4cf82f5686b196504fe119db3fcd9185b191f82ece82c40680e597228ec6070a",
   "1.4.5": "oven/bun@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b",
