@@ -19,11 +19,12 @@ export const diagnosticLimit = 100;
 export interface LocationReference { start: number; end: number; line: number; column: number; expression: string; shorthand: boolean }
 
 /** Every module-location reference in source order. Advisory syntax analysis only; neither imports nor application code are executed. */
-export function locationReferences(code: string, file: string, analysis?: () => SourceFile): LocationReference[] {
+/** `classHeritage` also visits `extends` expressions; relocation needs every reference, while the advisory warnings keep their established scope. */
+export function locationReferences(code: string, file: string, analysis?: () => SourceFile, classHeritage = false): LocationReference[] {
   // Escaped identifiers also need parsing, even when their spelling hides a location API.
   if (!/import\s*\.|__dirname|__filename|\\/.test(code)) return [];
   const source = analysis?.() ?? parseSource(code, file);
-  const { scopes, bindings } = lexicalScopes(source, false);
+  const { scopes, bindings } = lexicalScopes(source, classHeritage);
   const found: LocationReference[] = [];
   function visit(node: Node, parent?: Node) {
     const scope = scopes.get(node);
@@ -70,7 +71,7 @@ export function resolveReferences(code: string, file: string, kept: (specifier: 
   // Every role is a lexical binding, not a name: node:module itself, its createRequire, and the resolvers
   // createRequire initialized. A local binding named `require` is the runtime resolver only as one of those.
   type Bindings = Map<Scope, Set<string>>;
-  const factories: Bindings = new Map(), modules: Bindings = new Map(), created: Bindings = new Map(), metaAliases: Bindings = new Map();
+  const factories: Bindings = new Map(), modules: Bindings = new Map(), created: Bindings = new Map(), metaAliases: Bindings = new Map(), reassigned: Bindings = new Map();
   const mark = (set: Bindings, node: Node, name: string) => { const scope = binding(node, name); if (scope) (set.get(scope) ?? set.set(scope, new Set()).get(scope)!).add(name); };
   const marked = (set: Bindings, node: Node, name: string) => { const scope = binding(node, name); return scope !== undefined && set.get(scope)?.has(name) === true; };
   /** `require("node:module")` through the module's own, unshadowed require. */
@@ -90,6 +91,9 @@ export function resolveReferences(code: string, file: string, kept: (specifier: 
   const metaRequire = (node: Node | null | undefined) => { const access = node ? member(node) : undefined; return access?.name === "require" && is(access.base, "MetaProperty") && access.base.meta.name === "import" && access.base.property.name === "meta"; };
   (function collect(node: Node) {
     if (is(node, "VariableDeclarator") && is(node.id, "Identifier") && metaRequire(node.init)) { mark(created, node, node.id.name); mark(metaAliases, node, node.id.name); }
+    // An alias that is assigned again may hold any resolver, so it no longer counts as starting at this module.
+    if (is(node, "AssignmentExpression") && is(node.left, "Identifier")) mark(reassigned, node, node.left.name);
+    if (is(node, "UpdateExpression") && is(node.argument, "Identifier")) mark(reassigned, node, node.argument.name);
     if (is(node, "VariableDeclarator") && is(node.id, "Identifier") && is(node.init, "CallExpression")) {
       const callee = node.init.callee, access = member(callee);
       if (is(callee, "Identifier") ? marked(factories, node.init, callee.name) : access?.name === "createRequire" && (is(access.base, "Identifier") ? marked(modules, node.init, access.base.name) : requiresModule(access.base))) mark(created, node, node.id.name);
@@ -103,7 +107,7 @@ export function resolveReferences(code: string, file: string, kept: (specifier: 
       if (access?.name === "resolve" && (is(access.base, "Identifier") || metaRequire(access.base)) && specifier !== undefined && specifier.length <= 512 && /^(?:@[a-zA-Z0-9_.-]+\/)?[a-zA-Z0-9_.-]+(?:\/[^\x00-\x1f\\]*)?$/.test(specifier) && !specifier.startsWith(".") && !kept(specifier)) {
         if (!is(access.base, "Identifier") || (binding(node, access.base.name) ? marked(created, node, access.base.name) : access.base.name === "require")) {
           const point = node.loc!.start;
-          const local = !is(access.base, "Identifier") || !binding(node, access.base.name) || marked(metaAliases, node, access.base.name);
+          const local = !is(access.base, "Identifier") || !binding(node, access.base.name) || (marked(metaAliases, node, access.base.name) && !marked(reassigned, node, access.base.name));
           found.push({ start: node.start!, end: node.end!, line: point.line, column: point.column + 1, specifier, local, argumentCount: node.arguments.length });
         }
       }

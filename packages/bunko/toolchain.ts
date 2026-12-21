@@ -263,6 +263,13 @@ export async function bundle(project: Project, toolchain: Toolchain, root: strin
       directory = dirname(directory);
     }
   }
+  // A relocated package located only through require.resolve has no bundled input, but its files ship in the image.
+  if (project.build.packageFiles) for (const directory of Object.values(object(JSON.parse(await readFile(join(root, OUTPUT_DIRECTORY, "package-files.json"), "utf8")), "Relocated package directories"))) {
+    const full = resolve(contextRoot, String(directory));
+    if (packageDirectories.has(full)) continue;
+    const pkg = object(await Bun.file(join(full, "package.json")).json(), "Relocated package");
+    if (typeof pkg.name === "string" && typeof pkg.version === "string") { packageDirectories.add(full); inventory.push({ path: relative(contextRoot, full), name: pkg.name, version: pkg.version, license: packageLicense(pkg.license) }); }
+  }
   inventory.sort((a, b) => a.path.localeCompare(b.path));
   if (project.mode === "compile") {
     if (project.build.sourcemap !== "none") throw new Error("Compile mode does not support external sourcemaps");

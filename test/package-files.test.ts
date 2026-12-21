@@ -104,6 +104,28 @@ module.exports = [elsewhere.resolve("probe/package.json"), meta.resolve("probe/p
   // A createRequire resolver starts elsewhere, so it stays a call; an alias of import.meta.require starts at this module.
   expect(output).toContain('elsewhere.resolve("probe/package.json")');
   expect(output).toContain('module.exports = [elsewhere.resolve("probe/package.json"), "/app/.bunko-packages/probe/package.json"]');
+  // Every declared dependency stays in node_modules here, so the call left in place resolves and is not reported.
+  expect(result.locations.resolves).toBeUndefined();
+});
+
+test("class heritage is relocated and a reassigned import.meta.require alias is not", async () => {
+  const root = await fixture();
+  await writeFile(join(root, "package.json"), '{"type":"module"}');
+  await writeFile(join(root, "main.ts"), 'import probe from "probe"; console.log(probe);\n');
+  await isolated(root, "probe", "1.0.0", { "lib/index.js": `const { createRequire } = require("node:module");
+const base = (dir) => class { static dir = dir; };
+class Child extends base(__dirname) {}
+let req = import.meta.require;
+req = createRequire("/somewhere/else/index.js");
+module.exports = [Child.dir, require.resolve("probe/package.json"), req.resolve("probe/package.json")];
+` });
+  const result = await guardedBuild({ root, contextRoot: root, entrypoint: "main.ts", outdir: join(root, "out"), external: [], minify: false, sourcemap: "none", define: {}, packageFiles: ["probe"], packageFilesRoot: "/app/.bunko-packages" });
+  expect(result.logs.map((entry) => String(entry.message))).toEqual([]);
+  const output = await readFile(join(root, "out/main.js"), "utf8");
+  expect(output).toContain('extends base("/app/.bunko-packages/probe/lib")');
+  expect(output).toContain('"/app/.bunko-packages/probe/package.json", req.resolve("probe/package.json")');
+  // The call left in place is still reported, although another call with the same specifier was rewritten.
+  expect(result.locations.resolves).toEqual({ total: 1, warnings: [{ code: "BUNKO_PACKAGE_RESOLVE", file: "node_modules/.bun/probe@1.0.0/node_modules/probe/lib/index.js", line: 6, column: 69, specifier: "probe/package.json" }] });
 });
 
 async function dataFixture(root: string, packageFiles?: Record<string, unknown>) {
@@ -154,6 +176,14 @@ test("without build.packageFiles the embedded build path still fails the build",
   const root = await fixture(), base = await baseLayout(join(root, "base"));
   const f = await dataFixture(root);
   await expect(build({ path: f.source, baseLayout: base, installCache: f.cache, gitMetadata: false, push: false, output: join(root, "out") })).rejects.toThrow("Bundle contains a build snapshot path");
+});
+
+test("a package located only through require.resolve is shipped and listed in the bundled inventory", async () => {
+  const root = await fixture(), base = await baseLayout(join(root, "base"));
+  const f = await dataFixture(root, { "fixture-msg": ["package.json"] });
+  await writeFile(join(f.source, "src/server.ts"), 'import { readFileSync } from "node:fs";\nconsole.log(JSON.parse(readFileSync(require.resolve("fixture-msg/package.json"), "utf8")).name);\n');
+  const result = await build({ path: f.source, baseLayout: base, installCache: f.cache, gitMetadata: false, push: false, output: join(root, "out") });
+  expect(result.images[0]!.bundledInventory!.map((entry) => [entry.path, entry.name, entry.version])).toEqual([["node_modules/.bun/fixture-msg@1.0.0/node_modules/fixture-msg", "fixture-msg", "1.0.0"]]);
 });
 
 test("listed packages and paths must be loaded by the bundle and exist", async () => {

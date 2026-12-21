@@ -99,11 +99,11 @@ export async function guardedBuild(options: WorkerOptions) {
           if (options.target === "node") rejectBunRuntime(code, local, analysis);
           // Relocation replaces whole expressions with string literals, after validation has read the original source.
           const edits: { start: number; end: number; text: string }[] = [];
-          if (image) for (const reference of locationReferences(code, file, analysis)) {
+          if (image) for (const reference of locationReferences(code, file, analysis, true)) {
             const value = reference.expression.endsWith("url") ? pathToFileURL(image).href : /dir(?:name)?$/.test(reference.expression) ? posix.dirname(image) : image;
             edits.push({ start: reference.start, end: reference.end, text: `${reference.shorthand ? `${reference.expression}: ` : ""}${JSON.stringify(value)}` });
           }
-          const relocatedResolves = new Set<string>();
+          const relocatedCalls = new Set<number>();
           // Only a single-argument call through a resolver that starts at this module resolves like the lookup below.
           if (relocated.size) for (const call of resolveReferences(code, file, unrelocatable, analysis)) {
             if (!call.local || call.argumentCount !== 1 || !relocated.has(call.specifier.split("/").slice(0, call.specifier.startsWith("@") ? 2 : 1).join("/"))) continue;
@@ -112,7 +112,7 @@ export async function guardedBuild(options: WorkerOptions) {
             const value = relocate(contained(target).split(sep).join("/"));
             if (value === undefined) continue;
             edits.push({ start: call.start, end: call.end, text: JSON.stringify(value) });
-            relocatedResolves.add(call.specifier);
+            relocatedCalls.add(call.start);
           }
           if (!warned.has(path)) {
             warned.add(path);
@@ -124,7 +124,13 @@ export async function guardedBuild(options: WorkerOptions) {
             locations.warnings.push(...warnings);
             locations.warnings.sort((a, b) => a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line || a.column - b.column);
             locations.warnings.length = Math.min(locations.warnings.length, diagnosticLimit);
-            const calls = packageResolves(code, file, kept, analysis).filter((call) => !relocatedResolves.has(call.specifier));
+            // Rewritten calls are excluded by position before deduplication, so a call left in place with the same specifier is still reported.
+            let calls = packageResolves(code, file, kept, analysis);
+            if (relocatedCalls.size) {
+              const first = new Map<string, ResolveWarning>();
+              for (const call of resolveReferences(code, file, kept, analysis)) if (!relocatedCalls.has(call.start) && !first.has(call.specifier)) first.set(call.specifier, { code: "BUNKO_PACKAGE_RESOLVE", file, line: call.line, column: call.column, specifier: call.specifier });
+              calls = [...first.values()];
+            }
             resolves.total += calls.length;
             resolves.warnings.push(...calls);
             resolves.warnings.sort((a, b) => a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line || a.column - b.column);
