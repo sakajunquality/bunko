@@ -180,7 +180,12 @@ test("package-resolve analysis reports literal require.resolve calls for package
     const text = 'require.resolve("string")';
     require.resolve("./relative"); require.resolve("/absolute"); require.resolve(name); require.resolve("node:path");
     require.resolve("kept"); require.resolve("kept/package.json"); other.resolve("pkg"); resolve("pkg");
+    function local(require) { return require.resolve("shadowed"); }
+    { const require = { resolve: (x) => x }; require.resolve("shadowed"); }
   `, "src/input.js", kept)).toEqual([]);
+  // Equivalent spellings and resolvers made by createRequire are the same runtime lookup.
+  expect(packageResolves('require /* c */ .resolve("a"); require["resolve"]("b"); \\u0072equire.resolve("c");', "x.js", kept).map((w) => w.specifier)).toEqual(["a", "b", "c"]);
+  expect(packageResolves('import { createRequire } from "node:module"; import m from "node:module"; const require = createRequire(import.meta.url), req = m.createRequire(import.meta.url); require.resolve("a"); req.resolve("b"); other.resolve("c");', "x.mjs", kept).map((w) => w.specifier)).toEqual(["a", "b"]);
   const warnings = packageResolves('const a = require.resolve("google-gax");\nrequire.resolve("@scope/api/package.json", {}); require?.resolve(`google-gax`);', "node_modules/google-gax/build/src/grpc.js", kept);
   expect(warnings).toEqual([
     { code: "BUNKO_PACKAGE_RESOLVE", file: "node_modules/google-gax/build/src/grpc.js", line: 1, column: 11, specifier: "google-gax" },

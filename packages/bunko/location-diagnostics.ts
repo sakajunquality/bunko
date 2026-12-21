@@ -43,21 +43,34 @@ export function moduleLocations(code: string, file: string, analysis?: () => Sou
   return [...found.values()];
 }
 
-/** Literal `require.resolve("<package>")` calls for bare specifiers; `kept` names specifiers that still resolve at run time (builtins and runtime externals). Advisory syntax analysis only. */
+/** Literal `require.resolve("<package>")` calls for bare specifiers, through the module's own `require` or one made by `createRequire`; `kept` names specifiers that still resolve at run time (builtins and runtime externals). Advisory syntax analysis only. */
 export function packageResolves(code: string, file: string, kept: (specifier: string) => boolean, analysis?: () => SourceFile): ResolveWarning[] {
-  if (!/require\s*\??\.\s*resolve/.test(code)) return [];
+  // Escaped identifiers also need parsing, even when their spelling hides the call.
+  if (!/resolve|\\/.test(code)) return [];
+  const source = analysis?.() ?? parseSource(code, file);
+  const { scopes } = lexicalScopes(source, false);
+  // A local binding named `require` is the runtime resolver only when createRequire produced it.
+  const created = new Set<string>();
+  (function collect(node: Node) {
+    if (is(node, "VariableDeclarator") && is(node.id, "Identifier") && (is(node.init, "CallExpression") || is(node.init, "OptionalCallExpression")) && ((is(node.init.callee, "Identifier") && node.init.callee.name === "createRequire") || member(node.init.callee)?.name === "createRequire")) created.add(node.id.name);
+    forEachChild(node, collect);
+  })(source);
   const found = new Map<string, ResolveWarning>();
   function visit(node: Node) {
     if (is(node, "CallExpression") || is(node, "OptionalCallExpression")) {
       const access = member(node.callee), specifier = stringValue(node.arguments[0]);
-      if (access?.name === "resolve" && is(access.base, "Identifier") && access.base.name === "require" && specifier !== undefined && specifier.length <= 512 && /^(?:@[a-zA-Z0-9_.-]+\/)?[a-zA-Z0-9_.-]+(?:\/[^\x00-\x1f\\]*)?$/.test(specifier) && !specifier.startsWith(".") && !kept(specifier) && !found.has(specifier)) {
-        const point = node.loc!.start;
-        found.set(specifier, { code: "BUNKO_PACKAGE_RESOLVE", file, line: point.line, column: point.column + 1, specifier });
+      if (access?.name === "resolve" && is(access.base, "Identifier") && specifier !== undefined && specifier.length <= 512 && /^(?:@[a-zA-Z0-9_.-]+\/)?[a-zA-Z0-9_.-]+(?:\/[^\x00-\x1f\\]*)?$/.test(specifier) && !specifier.startsWith(".") && !kept(specifier) && !found.has(specifier)) {
+        let shadowed = false;
+        for (let s: Scope | undefined = scopes.get(node); s; s = s.parent) if (s.names.has(access.base.name)) { shadowed = true; break; }
+        if (access.base.name === "require" && !shadowed || created.has(access.base.name)) {
+          const point = node.loc!.start;
+          found.set(specifier, { code: "BUNKO_PACKAGE_RESOLVE", file, line: point.line, column: point.column + 1, specifier });
+        }
       }
     }
     forEachChild(node, visit);
   }
-  visit(analysis?.() ?? parseSource(code, file));
+  visit(source);
   return [...found.values()];
 }
 
