@@ -13,7 +13,7 @@ spec:
         fsGroup: 65532
       containers:
         - name: build
-          image: ghcr.io/sakajunquality/bunko@sha256:9b37d8dc74ded80e2bfe9d1990099cfaa21736f189e3bb669f17de5c50b4ce01
+          image: ghcr.io/sakajunquality/bunko@sha256:9a71d2442d9c73ccb98ac5c9216dedfede7ec31ffb43b08490a8d0f89a284514
           args: [build, /work, --push=false, --oci-layout, /out/image]
           securityContext:
             readOnlyRootFilesystem: true
