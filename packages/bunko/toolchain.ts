@@ -4,12 +4,12 @@ import { supportedBunVersion, supportedBunRange } from "./bun-version.ts";
 import { runtimeELF, releaseRevision, type downloadRuntime } from "./runtime-download.ts";
 import { runtimeNotices } from "./runtime-notices.ts";
 import { runtimeCpuLabel } from "./libc.ts";
-import { locationHint, validateLocations, type LocationDiagnostics } from "./location-diagnostics.ts";
+import { locationHint, locationPackage, validateLocations, type LocationDiagnostics } from "./location-diagnostics.ts";
 import { aotWarningReader, type AotDiagnostics } from "./aot-diagnostics.ts";
 import { workerCode } from "./worker-code.ts";
 import { packageLicense } from "./inventory.ts";
-import { copyFile, chmod, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { dirname, join, relative, resolve } from "node:path";
+import { copyFile, chmod, mkdir, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isBuiltin } from "node:module";
 import { canonicalJSON, object } from "../oci/digest.ts";
 import type { Project } from "./config.ts";
@@ -24,9 +24,35 @@ function inside(root: string, path: string): boolean {
   return local !== ".." && !local.startsWith("../");
 }
 
-export interface BundleDiagnostic { name: string; message: string }
+export interface BundleDiagnostic { name: string; message: string; file?: string }
 function bundleDiagnostics(value: unknown): BundleDiagnostic[] {
-  return Array.isArray(value) ? value.map((entry) => ({ name: String(object(entry, "Build diagnostic").name ?? ""), message: String(object(entry, "Build diagnostic").message ?? "") })) : [];
+  return Array.isArray(value) ? value.map((entry) => { const item = object(entry, "Build diagnostic"); return { name: String(item.name ?? ""), message: String(item.message ?? ""), ...(typeof item.file === "string" ? { file: item.file } : {}) }; }) : [];
+}
+
+/**
+ * Bun refuses a computed `require()` before bunko's native addon check can run, and native packages
+ * commonly load their platform binary that way. Name such a package and say what the mode allows.
+ * A package counts as native when it ships a `.node` file or lists a platform-suffixed optional dependency.
+ */
+export async function nativeRequireHint(diagnostics: BundleDiagnostic[], contextRoot: string, mode: Project["mode"]): Promise<string | undefined> {
+  const names = new Set<string>();
+  for (const entry of diagnostics) {
+    if (!entry.file || !entry.message.includes("will not be bundled because the argument is not a string literal")) continue;
+    const real = await realpath(contextRoot).catch(() => contextRoot);
+    const local = (isAbsolute(entry.file) ? relative(real, await realpath(entry.file).catch(() => entry.file!)) : entry.file).split(sep).join("/");
+    const name = locationPackage(local);
+    if (!name || local.startsWith("../")) continue;
+    const directory = join(real, local.slice(0, local.lastIndexOf(`node_modules/${name}/`) + `node_modules/${name}`.length));
+    const manifest = await Bun.file(join(directory, "package.json")).json().catch(() => undefined) as { optionalDependencies?: Record<string, unknown> } | undefined;
+    const platformPackage = Object.keys(manifest?.optionalDependencies ?? {}).some((dependency) => /(?:^|[-/.])(?:linux|darwin|win32|android|freebsd)(?:[-.]|$)/.test(dependency));
+    const shipped = platformPackage || (await readdir(directory, { recursive: true }).catch(() => [] as string[])).slice(0, 20000).some((path) => path.endsWith(".node"));
+    if (shipped) names.add(name);
+  }
+  if (!names.size) return undefined;
+  const quoted = [...names].sort().map((name) => JSON.stringify(name)).join(", ");
+  return mode === "compile"
+    ? `${quoted} ${names.size === 1 ? "loads its" : "load their"} native addon through a computed require(), which compile mode cannot package. Replace ${names.size === 1 ? "it" : "them"} with a stub through build.alias, or use bundle mode with the package in bunko.external, or source mode`
+    : `${quoted} ${names.size === 1 ? "loads its" : "load their"} native addon through a computed require(). Add ${names.size === 1 ? "it" : "them"} to bunko.external so the package stays in node_modules, or replace ${names.size === 1 ? "it" : "them"} with a stub through build.alias`;
 }
 
 /**
@@ -92,7 +118,8 @@ export async function bundle(project: Project, toolchain: Toolchain, root: strin
     const errors = Bun.file(join(root, OUTPUT_DIRECTORY, "errors.json"));
     const diagnostics = await errors.exists() ? bundleDiagnostics(await errors.json()) : [];
     const detail = diagnostics.map((entry) => entry.message).join("; ").slice(0, 8192);
-    throw Object.assign(new Error(`Bun build failed (exit ${exit})${detail ? `: ${detail}` : ""}`), { diagnostics });
+    const hint = await nativeRequireHint(diagnostics, contextRoot, project.mode);
+    throw Object.assign(new Error(`Bun build failed (exit ${exit})${detail ? `: ${detail}` : ""}${hint ? `. ${hint}` : ""}`), { diagnostics });
   }
   if (syntax) {
     const stats = object(JSON.parse(await readFile(join(root, OUTPUT_DIRECTORY, "validation.json"), "utf8")), "Worker validation statistics");

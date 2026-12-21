@@ -75,6 +75,8 @@ An existing server often imports a native addon or a development-only package on
 throw new Error("This module is not available in the compiled image");
 ```
 
+A native package usually fails in one of two ways, and both errors name `build.alias`: bunko's own `Compile mode cannot package the native addon …`, or Bun's `This require() expression will not be bundled because the argument is not a string literal` when the package loads its platform binary through a computed `require()`. For the second, bunko appends the package name when the failing file belongs to a package that ships a `.node` file or lists a platform-suffixed optional dependency.
+
 Each key is one exact specifier; add an entry per subpath that is imported. The stub runs only when its import is reached, so a lazily imported module fails at that call instead of at startup. This is a way to get a build working while the affected code moves elsewhere, not a compatibility guarantee: bunko does not check that the replaced module is unused. See [SPEC](SPEC.md) for the accepted keys and values.
 
 ## Assets and Bun's single-file features
