@@ -98,7 +98,7 @@ Those sizes come from a program of a few lines and do not carry over to a real s
 | `aot` | 226.9 MB | 107.7 MB | 112 ms |
 | `aot` and `trim` | 226.5 MB | 107.5 MB | not measured |
 
-There `aot` made the executable larger while starting about 5.5 times faster, and `trim` removed almost nothing once `aot` was enabled. Bunko passes both flags to Bun unchanged, so the combined effect is Bun's. Measure your own application before choosing between them; `trim` alone is the option to use when size is the goal.
+There `aot` made the executable larger while starting about 5.5 times faster, and `trim` removed almost nothing once `aot` was enabled. Bunko passes both flags to Bun unchanged, so the combined effect is Bun's. Measure your own application with `trim`, with `aot` and with both before choosing: the combination that was smallest for the example was the largest here.
 
 ## Validation
 
