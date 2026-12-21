@@ -1,6 +1,7 @@
 import { rejectBunRuntime } from "./node-syntax.ts";
 import { sourceAnalysis } from "./source-analysis.ts";
 import { moduleLocations, packageResolves, locationReferences, resolveReferences, diagnosticLimit, locationPackage, locationPackageDirectory, locationPackages, type LocationDiagnostics, type LocationWarning, type ResolveWarning } from "./location-diagnostics.ts";
+import { readFileSync } from "node:fs";
 import { readFile, realpath } from "node:fs/promises";
 import { createRequire, isBuiltin } from "node:module";
 import { dirname, isAbsolute, posix, relative, resolve, sep } from "node:path";
@@ -32,6 +33,9 @@ export interface WorkerOptions {
   define: Record<string, string>;
 }
 
+/** Versions usable as a path segment of the relocated directory. */
+export const relocatedVersion = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,127}$/;
+
 export async function guardedBuild(options: WorkerOptions) {
   const context = await realpath(options.contextRoot);
   const sources = options.entrypoints ? Object.entries(options.entrypoints).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([, path]) => path) : [options.entrypoint];
@@ -59,18 +63,24 @@ export async function guardedBuild(options: WorkerOptions) {
     const target = await realpath(resolve(options.root, path)).catch(() => { throw new Error(`build.alias target ${path} for ${JSON.stringify(specifier)} is not a file in the build input`); });
     contained(target); aliases.set(specifier, target);
   }
-  // Relocated packages: one installed directory each, since all of them map to one image path.
+  // Relocated packages: one image directory per installed version, so two versions of a package keep their own files.
   const relocated = new Set(options.packageFiles ?? []), relocatedRoot = options.packageFilesRoot;
   if (relocated.size && (!relocatedRoot || !posix.isAbsolute(relocatedRoot))) throw new Error("build.packageFiles requires an absolute relocation root");
-  const relocatedDirectories = new Map<string, string>();
+  const relocatedDirectories = new Map<string, Map<string, string>>(), relocatedVersions = new Map<string, string>();
   /** The image path of a context-relative file inside a relocated package, recording that package's directory. */
   const relocate = (local: string): string | undefined => {
     const owner = locationPackageDirectory(local);
     if (!owner || !relocated.has(owner.name)) return undefined;
-    const previous = relocatedDirectories.get(owner.name);
-    if (previous !== undefined && previous !== owner.directory) throw new Error(`build.packageFiles: ${JSON.stringify(owner.name)} is bundled from more than one installed directory (${[previous, owner.directory].sort().join(", ")}); a relocated package must resolve to a single installation`);
-    relocatedDirectories.set(owner.name, owner.directory);
-    return posix.join(relocatedRoot!, owner.name, posix.relative(owner.directory, local));
+    let version = relocatedVersions.get(owner.directory);
+    if (version === undefined) {
+      try { version = (JSON.parse(readFileSync(resolve(context, owner.directory, "package.json"), "utf8")) as { version?: unknown }).version as string; } catch { /* Reported below. */ }
+      if (typeof version !== "string" || !relocatedVersion.test(version)) throw new Error(`build.packageFiles: ${owner.directory}/package.json has no usable version to relocate ${JSON.stringify(owner.name)} under`);
+      relocatedVersions.set(owner.directory, version);
+    }
+    // Installations of one version hold the same files (isolated layouts repeat a version per peer set), so the first directory in order ships.
+    const installed = relocatedDirectories.get(owner.name) ?? relocatedDirectories.set(owner.name, new Map()).get(owner.name)!, previous = installed.get(version);
+    if (previous === undefined || owner.directory < previous) installed.set(version, owner.directory);
+    return posix.join(relocatedRoot!, `${owner.name}@${version}`, posix.relative(owner.directory, local));
   };
   const warned = new Set<string>(), flagged = new Set<string>();
   // Bun loads the target of a literal require.resolve as a module; remember who named it, to explain a target that is not JavaScript.
@@ -222,7 +232,8 @@ export async function guardedBuild(options: WorkerOptions) {
     locations.packages = locationPackages(flagged, options.dependencies ?? [], edges);
   }
   if (resolves.total) locations.resolves = resolves;
-  const packageFiles = Object.fromEntries([...relocatedDirectories].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
+  const ordered = <T>(entries: Iterable<[string, T]>) => [...entries].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+  const packageFiles = Object.fromEntries(ordered(relocatedDirectories).map(([name, installed]) => [name, Object.fromEntries(ordered(installed))]));
   return Object.assign(result, { validation, locations, packageFiles });
 }
 
