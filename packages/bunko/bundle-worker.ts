@@ -1,9 +1,10 @@
 import { rejectBunRuntime } from "./node-syntax.ts";
 import { sourceAnalysis } from "./source-analysis.ts";
-import { moduleLocations, packageResolves, diagnosticLimit, locationPackage, locationPackages, type LocationDiagnostics, type ResolveWarning } from "./location-diagnostics.ts";
+import { moduleLocations, packageResolves, locationReferences, resolveReferences, diagnosticLimit, locationPackage, locationPackageDirectory, locationPackages, type LocationDiagnostics, type ResolveWarning } from "./location-diagnostics.ts";
 import { readFile, realpath } from "node:fs/promises";
 import { isBuiltin } from "node:module";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, posix, relative, resolve, sep } from "node:path";
+import { pathToFileURL } from "node:url";
 import { rejectApplicationImports, rejectMacroSyntax } from "./syntax.ts";
 import { validateInputTsconfig } from "./tsconfig.ts";
 
@@ -18,6 +19,10 @@ export interface WorkerOptions {
   allowUnresolved?: string[];
   /** Exact module specifiers replaced by project files, relative to `root`. */
   alias?: Record<string, string>;
+  /** Packages whose module-relative paths and resolves are rewritten to `<packageFilesRoot>/<name>`, where the image ships their listed files. */
+  packageFiles?: string[];
+  /** Absolute image path of the relocated package directories. */
+  packageFilesRoot?: string;
   /** Declared production dependency names of the target, used to resolve flagged dependency packages. */
   dependencies?: string[];
   /** The image ships the complete production tree (production strategy with a runtime external), so every declared dependency stays resolvable. */
@@ -51,6 +56,19 @@ export async function guardedBuild(options: WorkerOptions) {
     const target = await realpath(resolve(options.root, path)).catch(() => { throw new Error(`build.alias target ${path} for ${JSON.stringify(specifier)} is not a file in the build input`); });
     contained(target); aliases.set(specifier, target);
   }
+  // Relocated packages: one installed directory each, since all of them map to one image path.
+  const relocated = new Set(options.packageFiles ?? []), relocatedRoot = options.packageFilesRoot;
+  if (relocated.size && (!relocatedRoot || !posix.isAbsolute(relocatedRoot))) throw new Error("build.packageFiles requires an absolute relocation root");
+  const relocatedDirectories = new Map<string, string>();
+  /** The image path of a context-relative file inside a relocated package, recording that package's directory. */
+  const relocate = (local: string): string | undefined => {
+    const owner = locationPackageDirectory(local);
+    if (!owner || !relocated.has(owner.name)) return undefined;
+    const previous = relocatedDirectories.get(owner.name);
+    if (previous !== undefined && previous !== owner.directory) throw new Error(`build.packageFiles: ${JSON.stringify(owner.name)} is bundled from more than one installed directory (${[previous, owner.directory].sort().join(", ")}); a relocated package must resolve to a single installation`);
+    relocatedDirectories.set(owner.name, owner.directory);
+    return posix.join(relocatedRoot!, owner.name, posix.relative(owner.directory, local));
+  };
   const warned = new Set<string>(), flagged = new Set<string>();
   const validation = { parsed: 0, reused: 0, bytes: 0 };
   const result = await Bun.build({
@@ -70,21 +88,39 @@ export async function guardedBuild(options: WorkerOptions) {
         // supported explicit file imports before returning the importer's bytes.
         const loader = dataLoaders.get(path) ?? args.loader;
         if (!loader) throw new Error("Unsupported build input loader");
-        const contents = await readFile(path);
+        let contents: Buffer | string = await readFile(path);
+        const file = local.split(sep).join("/"), image = relocated.size ? relocate(file) : undefined;
         if (["js", "jsx", "ts", "tsx"].includes(loader)) {
           const code = contents.toString("utf8");
           const analysis = sourceAnalysis(code, path);
           if (options.target === "node") rejectBunRuntime(code, local, analysis);
+          // Relocation replaces whole expressions with string literals, after validation has read the original source.
+          const edits: { start: number; end: number; text: string }[] = [];
+          if (image) for (const reference of locationReferences(code, file, analysis)) {
+            const value = reference.expression.endsWith("url") ? pathToFileURL(image).href : /dir(?:name)?$/.test(reference.expression) ? posix.dirname(image) : image;
+            edits.push({ start: reference.start, end: reference.end, text: `${reference.shorthand ? `${reference.expression}: ` : ""}${JSON.stringify(value)}` });
+          }
+          const relocatedResolves = new Set<string>();
+          if (relocated.size) for (const call of resolveReferences(code, file, kept, analysis)) {
+            if (!relocated.has(call.specifier.split("/").slice(0, call.specifier.startsWith("@") ? 2 : 1).join("/"))) continue;
+            let target: string;
+            try { target = await realpath(Bun.resolveSync(call.specifier, dirname(path))); } catch { continue; }
+            const value = relocate(contained(target).split(sep).join("/"));
+            if (value === undefined) continue;
+            edits.push({ start: call.start, end: call.end, text: JSON.stringify(value) });
+            relocatedResolves.add(call.specifier);
+          }
           if (!warned.has(path)) {
             warned.add(path);
-            const warnings = moduleLocations(code, local.split(sep).join("/"), analysis);
+            // Every location reference of a relocated package was rewritten, so none is reported.
+            const warnings = image ? [] : moduleLocations(code, file, analysis);
             const owner = warnings.length ? locationPackage(local.split(sep).join("/")) : undefined;
             if (owner) flagged.add(owner);
             locations.total += warnings.length;
             locations.warnings.push(...warnings);
             locations.warnings.sort((a, b) => a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line || a.column - b.column);
             locations.warnings.length = Math.min(locations.warnings.length, diagnosticLimit);
-            const calls = packageResolves(code, local.split(sep).join("/"), kept, analysis);
+            const calls = packageResolves(code, file, kept, analysis).filter((call) => !relocatedResolves.has(call.specifier));
             resolves.total += calls.length;
             resolves.warnings.push(...calls);
             resolves.warnings.sort((a, b) => a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line || a.column - b.column);
@@ -105,6 +141,11 @@ export async function guardedBuild(options: WorkerOptions) {
           if (!local.split("/").includes("node_modules")) {
             rejectApplicationImports(code, path, analysis);
             await validateInputTsconfig(context, path, seenConfigs);
+          }
+          if (edits.length) {
+            let rewritten = code;
+            for (const edit of edits.sort((a, b) => b.start - a.start)) rewritten = rewritten.slice(0, edit.start) + edit.text + rewritten.slice(edit.end);
+            contents = rewritten;
           }
         }
         return { contents, loader };
@@ -139,7 +180,8 @@ export async function guardedBuild(options: WorkerOptions) {
     locations.packages = locationPackages(flagged, options.dependencies ?? [], edges);
   }
   if (resolves.total) locations.resolves = resolves;
-  return Object.assign(result, { validation, locations });
+  const packageFiles = Object.fromEntries([...relocatedDirectories].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
+  return Object.assign(result, { validation, locations, packageFiles });
 }
 
 if (import.meta.main) {
@@ -154,6 +196,7 @@ if (import.meta.main) {
     await Bun.write(resolve(directory, "meta.json"), JSON.stringify(result.metafile));
     await Bun.write(resolve(directory, "validation.json"), JSON.stringify(result.validation));
     await Bun.write(resolve(directory, "locations.json"), JSON.stringify(result.locations));
+    await Bun.write(resolve(directory, "package-files.json"), JSON.stringify(result.packageFiles));
   } catch (error) {
     const diagnostics = error instanceof AggregateError
       ? (error.errors as (Error & { file?: string })[]).map((entry) => ({ name: entry.name, message: entry.message, ...(entry.file ? { file: entry.file } : {}) }))

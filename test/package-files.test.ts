@@ -1,0 +1,166 @@
+import { afterEach, expect, test } from "bun:test";
+import { mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { guardedBuild } from "../packages/bunko/bundle-worker.ts";
+import { build as rawBuild } from "../packages/bunko/build.ts";
+import { loadProject } from "../packages/bunko/config.ts";
+import { shipPackageFiles } from "../packages/bunko/toolchain.ts";
+import { BlobStore } from "../packages/oci/blob-store.ts";
+import { baseLayout, inspectTar, project, temporary } from "./helpers.ts";
+import { dependencyFixture } from "./dependency-fixture.ts";
+
+const build: typeof rawBuild = (options) => rawBuild({ localCache: false, registryCache: false, ...options });
+const roots: string[] = [];
+afterEach(async () => { await Promise.all(roots.splice(0).map((path) => rm(path, { recursive: true, force: true }))); });
+async function fixture() { const root = await temporary(); roots.push(root); return root; }
+
+/** A package in Bun's isolated layout, linked from the top-level node_modules. */
+async function isolated(root: string, name: string, version: string, files: Record<string, string>, type?: "module") {
+  const directory = join(root, `node_modules/.bun/${name}@${version}/node_modules/${name}`);
+  await mkdir(directory, { recursive: true });
+  await writeFile(join(directory, "package.json"), JSON.stringify({ name, version, main: "lib/index.js", ...(type ? { type } : {}) }));
+  for (const [path, content] of Object.entries(files)) { await mkdir(dirname(join(directory, path)), { recursive: true }); await writeFile(join(directory, path), content); }
+  await mkdir(join(root, "node_modules"), { recursive: true });
+  await symlink(`./.bun/${name}@${version}/node_modules/${name}`, join(root, `node_modules/${name}`));
+  return directory;
+}
+
+const probeSource = `const { join } = require("node:path");
+const { readFileSync } = require("node:fs");
+exports.message = () => readFileSync(join(__dirname, "..", "data", "message.txt"), "utf8");
+exports.manifest = () => require.resolve("probe/package.json");
+exports.where = { __filename };
+`;
+
+test("listed packages get their module locations and resolves rewritten to the relocated root", async () => {
+  const root = await fixture();
+  await writeFile(join(root, "package.json"), '{"type":"module"}');
+  await writeFile(join(root, "main.ts"), 'import probe from "probe"; import * as esm from "esm-probe"; import other from "other"; console.log(probe, esm, other);\n');
+  await isolated(root, "probe", "1.0.0", { "lib/index.js": probeSource, "data/message.txt": "relocated" });
+  await isolated(root, "esm-probe", "2.0.0", { "lib/index.js": "export const dir = import.meta.dir;\nexport const url = import.meta.url;\nexport const name = import.meta.filename;\n" }, "module");
+  await isolated(root, "other", "1.0.0", { "lib/index.js": "module.exports = __dirname;\n" });
+  const result = await guardedBuild({ root, contextRoot: root, entrypoint: "main.ts", outdir: join(root, "out"), external: [], minify: false, sourcemap: "none", define: {},
+    packageFiles: ["probe", "esm-probe"], packageFilesRoot: "/app/.bunko-packages" });
+  expect(result.success).toBe(true);
+  const output = await readFile(join(root, "out/main.js"), "utf8");
+  for (const literal of ["/app/.bunko-packages/probe/lib", "/app/.bunko-packages/probe/package.json", "/app/.bunko-packages/probe/lib/index.js",
+    "/app/.bunko-packages/esm-probe/lib", "file:///app/.bunko-packages/esm-probe/lib/index.js", "/app/.bunko-packages/esm-probe/lib/index.js"]) expect(output).toContain(JSON.stringify(literal));
+  // A shorthand property keeps its name.
+  expect(output).toMatch(/__filename: "\/app\/\.bunko-packages\/probe\/lib\/index\.js"/);
+  // Module comments keep the source path; no string literal does.
+  expect(output).not.toMatch(/"[^"\n]*node_modules\/\.bun\/(?:esm-)?probe@/);
+  expect(output).toMatch(/"[^"\n]*node_modules\/\.bun\/other@1\.0\.0\/node_modules\/other\/lib"/);
+  // Relocated references are resolved, so only the unlisted package is still reported.
+  expect(result.locations.warnings.map((w) => w.file)).toEqual(["node_modules/.bun/other@1.0.0/node_modules/other/lib/index.js"]);
+  expect(result.locations.resolves).toBeUndefined();
+  expect(result.locations.packages).toEqual([{ name: "other", declared: false, via: [] }]);
+  expect(result.packageFiles).toEqual({ "esm-probe": "node_modules/.bun/esm-probe@2.0.0/node_modules/esm-probe", probe: "node_modules/.bun/probe@1.0.0/node_modules/probe" });
+});
+
+test("a listed package bundled from two installed directories fails", async () => {
+  const root = await fixture();
+  await writeFile(join(root, "package.json"), '{"type":"module"}');
+  await writeFile(join(root, "main.ts"), 'import probe from "probe"; import wrapper from "wrapper"; console.log(probe, wrapper);\n');
+  await isolated(root, "probe", "1.0.0", { "lib/index.js": "module.exports = __dirname;\n" });
+  const wrapper = await isolated(root, "wrapper", "1.0.0", { "lib/index.js": 'module.exports = require("probe");\n' });
+  // A second installation nested under the package that depends on it.
+  const nested = join(wrapper, "node_modules/probe");
+  await mkdir(join(nested, "lib"), { recursive: true });
+  await writeFile(join(nested, "package.json"), JSON.stringify({ name: "probe", version: "2.0.0", main: "lib/index.js" }));
+  await writeFile(join(nested, "lib/index.js"), "module.exports = __dirname + '2';\n");
+  // Plugin errors become build logs, which the worker reports as the build failure.
+  const result = await guardedBuild({ root, contextRoot: root, entrypoint: "main.ts", outdir: join(root, "out"), external: [], minify: false, sourcemap: "none", define: {},
+    packageFiles: ["probe"], packageFilesRoot: "/app/.bunko-packages" });
+  expect(result.success).toBe(false);
+  expect(result.logs.map((entry) => String(entry.message)).join("\n")).toContain('build.packageFiles: "probe" is bundled from more than one installed directory');
+});
+
+async function dataFixture(root: string, packageFiles?: Record<string, unknown>) {
+  const f = await dependencyFixture(root, false);
+  const installed = join(f.cache, "fixture-msg@1.0.0@@@1");
+  await writeFile(join(installed, "index.js"), `const { dirname, join } = require("node:path");
+const { readFileSync } = require("node:fs");
+const version = JSON.parse(readFileSync(require.resolve("fixture-msg/package.json"), "utf8")).version;
+module.exports = readFileSync(join(__dirname, "data", "message.txt"), "utf8").trim() + " " + version + " " + dirname(__filename);
+`);
+  await mkdir(join(installed, "data/nested"), { recursive: true });
+  await writeFile(join(installed, "data/message.txt"), "fixture data\n");
+  await writeFile(join(installed, "data/nested/extra.txt"), "extra\n");
+  const workdir = join(root, "image-root/srv");
+  const manifest = JSON.parse(await readFile(join(f.source, "package.json"), "utf8"));
+  manifest.bunko = { ...manifest.bunko, workdir, ...(packageFiles ? { build: { packageFiles } } : {}) };
+  await writeFile(join(f.source, "package.json"), JSON.stringify(manifest));
+  return { ...f, installed, workdir, manifest };
+}
+
+test("bundle-mode builds ship listed package files at the relocated root and the output reads them", async () => {
+  const root = await fixture(), base = await baseLayout(join(root, "base"));
+  const f = await dataFixture(root, { "fixture-msg": ["data", "package.json"] });
+  const options = { path: f.source, baseLayout: base, installCache: f.cache, gitMetadata: false, push: false };
+  const report = join(root, "report.json");
+  const result = await build({ ...options, output: join(root, "out"), report });
+  expect((await Bun.file(report).json()).buildParameters.packageFiles).toEqual({ "fixture-msg": ["data", "package.json"] });
+  expect(result.images[0]!.locations!.total).toBe(0);
+  expect(result.images[0]!.locations!.resolves).toBeUndefined();
+  const files = await inspectTar(new BlobStore(result.layout!).path(result.layers.at(-1)!.descriptor.digest));
+  const prefix = f.workdir.slice(1);
+  expect(files.filter((file) => file.name === `${prefix}/.bunko-packages` || file.name.startsWith(`${prefix}/.bunko-packages/`)).map((file) => file.name.slice(prefix.length + 1)).sort()).toEqual([
+    ".bunko-packages", ".bunko-packages/fixture-msg", ".bunko-packages/fixture-msg/data", ".bunko-packages/fixture-msg/data/message.txt",
+    ".bunko-packages/fixture-msg/data/nested", ".bunko-packages/fixture-msg/data/nested/extra.txt", ".bunko-packages/fixture-msg/package.json"]);
+  // Materialize the application layer at its image path; the build snapshot and its node_modules no longer exist.
+  for (const file of files) if (file.content !== null && file.name.startsWith(`${prefix}/`)) { await mkdir(dirname(`/${file.name}`), { recursive: true }); await writeFile(`/${file.name}`, file.content); }
+  const child = Bun.spawn([process.execPath, join(f.workdir, "src/server.js")], { cwd: root, stdout: "pipe", stderr: "pipe" });
+  const [stdout, stderr, exit] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+  expect({ stdout, stderr, exit }).toEqual({ stdout: `fixture data 1.0.0 ${f.workdir}/.bunko-packages/fixture-msg\n`, stderr: "", exit: 0 });
+  // The list is part of the application identity.
+  f.manifest.bunko.build.packageFiles = { "fixture-msg": ["data"] };
+  await writeFile(join(f.source, "package.json"), JSON.stringify(f.manifest));
+  const changed = await build({ ...options, output: join(root, "changed") });
+  expect(changed.layers.at(-1)!.descriptor.digest).not.toBe(result.layers.at(-1)!.descriptor.digest);
+});
+
+test("without build.packageFiles the embedded build path still fails the build", async () => {
+  const root = await fixture(), base = await baseLayout(join(root, "base"));
+  const f = await dataFixture(root);
+  await expect(build({ path: f.source, baseLayout: base, installCache: f.cache, gitMetadata: false, push: false, output: join(root, "out") })).rejects.toThrow("Bundle contains a build snapshot path");
+});
+
+test("listed packages and paths must be loaded by the bundle and exist", async () => {
+  const root = await fixture(), base = await baseLayout(join(root, "base"));
+  const cases: [Record<string, unknown>, string][] = [
+    [{ "fixture-dev": ["index.js"] }, 'build.packageFiles lists "fixture-dev", which the bundle does not load'],
+    [{ "fixture-msg": ["missing"] }, 'build.packageFiles path "missing" does not exist in "fixture-msg"'],
+  ];
+  for (const [index, [packageFiles, message]] of cases.entries()) {
+    const f = await dataFixture(join(root, `case-${index}`), packageFiles);
+    await expect(build({ path: f.source, baseLayout: base, installCache: f.cache, gitMetadata: false, push: false, output: join(root, `out-${index}`) })).rejects.toThrow(message);
+  }
+});
+
+test("shipped package files are copied as regular files and directories only", async () => {
+  const root = await fixture(), directory = "node_modules/.bun/probe@1.0.0/node_modules/probe";
+  await mkdir(join(root, directory, "data/deep"), { recursive: true });
+  await writeFile(join(root, directory, "data/deep/a.txt"), "a");
+  await writeFile(join(root, directory, "tool.sh"), "#!/bin/sh\n", { mode: 0o700 });
+  const out = join(root, "out");
+  expect(await shipPackageFiles({ probe: ["data", "tool.sh"] }, { probe: directory }, root, out)).toBe(2);
+  expect(await readFile(join(out, ".bunko-packages/probe/data/deep/a.txt"), "utf8")).toBe("a");
+  expect((await stat(join(out, ".bunko-packages/probe/tool.sh"))).mode & 0o777).toBe(0o755);
+  // The reserved directory must not come from Bun's own output.
+  await expect(shipPackageFiles({ probe: ["data"] }, { probe: directory }, root, out)).rejects.toThrow("Bun output already contains .bunko-packages");
+  await symlink("a.txt", join(root, directory, "data/deep/link.txt"));
+  await expect(shipPackageFiles({ probe: ["data"] }, { probe: directory }, root, join(root, "linked"))).rejects.toThrow('build.packageFiles path "data" in "probe" contains a symbolic link');
+  for (const recorded of [{ probe: "/abs/node_modules/probe" }, { probe: "node_modules/../../x" }, { probe: "src/probe" }, { probe: 1 }]) await expect(shipPackageFiles({ probe: ["data"] }, recorded, root, join(root, "invalid"))).rejects.toThrow("Invalid relocated package directory");
+});
+
+test("build.packageFiles rejects unsupported keys, paths, externals and source mode", async () => {
+  const root = await fixture();
+  const load = async (bunko: Record<string, unknown>, extra: Record<string, unknown> = {}) => { await project(root, { ...extra, bunko }); return loadProject({ path: root }); };
+  for (const key of ["./local", "/abs", "node:fs", "fs", "pkg/sub", "@scope", ""]) await expect(load({ build: { packageFiles: { [key]: ["data"] } } })).rejects.toThrow("build.packageFiles key");
+  for (const value of [[], ["../data"], ["/abs"], ["a//b"], ["./data"], [""], ["data/"], ["a\\b"], "data", [1]]) await expect(load({ build: { packageFiles: { pkg: value } } })).rejects.toThrow("build.packageFiles value");
+  await expect(load({ build: { packageFiles: [] } })).rejects.toThrow("build.packageFiles");
+  await expect(load({ external: ["pkg"], build: { packageFiles: { pkg: ["data"] } } }, { dependencies: { pkg: "1.0.0" } })).rejects.toThrow("is in bunko.external");
+  await expect(load({ mode: "source", build: { packageFiles: { pkg: ["data"] } } })).rejects.toThrow("Source mode does not accept bundler build settings");
+  expect((await load({ build: { packageFiles: { pkg: ["data", "package.json"], "@scope/name": ["build/protos"] } } })).build.packageFiles).toEqual({ pkg: ["data", "package.json"], "@scope/name": ["build/protos"] });
+  expect((await load({ build: { packageFiles: {} } })).build.packageFiles).toBeUndefined();
+});

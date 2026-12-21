@@ -79,9 +79,31 @@ A native package usually fails in one of two ways, and both errors name `build.a
 
 Each key is one exact specifier; add an entry per subpath that is imported. The stub runs only when its import is reached, so a lazily imported module fails at that call instead of at startup. This is a way to get a build working while the affected code moves elsewhere, not a compatibility guarantee: bunko does not check that the replaced module is unused. See [SPEC](SPEC.md) for the accepted keys and values.
 
+## Packages that read their own files
+
+Some dependencies locate data files next to their own modules at run time, typically `.proto` definitions: `path.join(__dirname, "../protos")`, or `require.resolve("<package>")` followed by a directory walk. A compiled executable has no `node_modules`, and Bun inlines the build host's path for `__dirname`, so bunko stops such a build with `Bundle contains a build snapshot path` and names the packages. `build.packageFiles` ships the files those packages read and points the code at them:
+
+```json
+{
+  "bunko": {
+    "mode": "compile",
+    "build": {
+      "packageFiles": {
+        "@google-cloud/spanner": ["build/protos"],
+        "@google-cloud/spanner-api": ["package.json", "build/protos"],
+        "google-gax": ["build/protos"],
+        "@grpc/grpc-js": ["proto"]
+      }
+    }
+  }
+}
+```
+
+Each listed package is relocated to `<workdir>/.bunko-packages/<name>`: its module-relative references and the literal `require.resolve` calls that target it become string literals for that location, and the listed paths are copied from the installed package into the application layer at the same location. The example is the set that the Cloud Spanner client reads; list what the error and the `BUNKO_MODULE_LOCATION` / `BUNKO_PACKAGE_RESOLVE` diagnostics name for your application, with the paths each package opens. bunko cannot tell which files a package reads, so run the image and exercise those code paths: a file that is read but not listed fails at run time with `ENOENT`. The same setting works in bundle mode, where `bunko.external` remains the alternative. See [SPEC](SPEC.md) for the accepted values and limits.
+
 ## Assets and Bun's single-file features
 
-Declared `assets` and `assetMappings` can add runtime files to the image. In the example, `Bun.file("data/message.txt")` reads a real file relative to the image working directory. The file is packaged alongside the executable; it is not embedded by the `assets` setting. Generate frontend output or other data before invoking bunko. See [asset configuration](CONFIGURATION.md#asset-exclusions-and-permissions) for exclusions, permissions, contexts, image sources, and verified URL sources.
+Declared `assets` and `assetMappings` can add runtime files to the image; files that a dependency reads from its own directory are shipped with `build.packageFiles` instead, as described above. In the example, `Bun.file("data/message.txt")` reads a real file relative to the image working directory. The file is packaged alongside the executable; it is not embedded by the `assets` setting. Generate frontend output or other data before invoking bunko. See [asset configuration](CONFIGURATION.md#asset-exclusions-and-permissions) for exclusions, permissions, contexts, image sources, and verified URL sources.
 
 Bun's own compiler supports more input forms than bunko currently exposes. In particular, bunko compiles its validated single JavaScript output rather than passing an arbitrary source tree directly to Bun's compiler. Do not assume a successful direct `bun build --compile` command will work unchanged through bunko.
 

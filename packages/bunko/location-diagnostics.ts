@@ -1,5 +1,5 @@
 import { lexicalScopes, type Scope } from "./lexical-scopes.ts";
-import { forEachChild, is, isImportMeta, isNonReferenceIdentifier, isReferencedJSXName, member, parseSource, propertyName, stringValue, type Node, type SourceFile } from "./parser.ts";
+import { children, forEachChild, is, isImportMeta, isNonReferenceIdentifier, isReferencedJSXName, member, parseSource, propertyName, stringValue, type Node, type SourceFile } from "./parser.ts";
 
 export const locationMessage = "Bundling may relocate this module-relative path. Use an explicit runtime asset root and verify file reads in the image.";
 export interface LocationWarning { code: "BUNKO_MODULE_LOCATION"; file: string; line: number; column: number; expression: string }
@@ -9,20 +9,23 @@ export interface LocationPackage { name: string; declared: boolean; via: string[
 export interface ResolveWarning { code: "BUNKO_PACKAGE_RESOLVE"; file: string; line: number; column: number; specifier: string }
 /** `resolves` is present only when a call was flagged, so reports of other builds are unchanged. */
 export interface LocationDiagnostics { total: number; warnings: LocationWarning[]; packages?: LocationPackage[]; resolves?: { total: number; warnings: ResolveWarning[] } }
-export const resolveMessage = "A bundled package cannot be located at run time: require.resolve of a bundled package throws when the call is reached. Such code usually reads data files (protos, JSON, templates) from the package directory; ship them with assets or assetMappings and point the code at that path.";
+export const resolveMessage = "A bundled package cannot be located at run time: require.resolve of a bundled package throws when the call is reached. Such code usually reads data files (protos, JSON, templates) from the package directory; list the package and those files in build.packageFiles, which ships them and rewrites the call to their path, or ship them with assets or assetMappings and point the code at that path.";
 const packageName = /^(?:@[a-zA-Z0-9_.-]+\/)?[a-zA-Z0-9_.-]+$/;
 const expressions = new Set(["dir", "dirname", "path", "filename", "url"]);
 const globals = new Set(["__dirname", "__filename"]);
 export const diagnosticLimit = 100;
 
-/** Advisory syntax analysis only; neither imports nor application code are executed. */
-export function moduleLocations(code: string, file: string, analysis?: () => SourceFile): LocationWarning[] {
+/** A module-location expression with its source range: what `moduleLocations` reports and `build.packageFiles` replaces with a literal. */
+export interface LocationReference { start: number; end: number; line: number; column: number; expression: string; shorthand: boolean }
+
+/** Every module-location reference in source order. Advisory syntax analysis only; neither imports nor application code are executed. */
+export function locationReferences(code: string, file: string, analysis?: () => SourceFile): LocationReference[] {
   // Escaped identifiers also need parsing, even when their spelling hides a location API.
   if (!/import\s*\.|__dirname|__filename|\\/.test(code)) return [];
   const source = analysis?.() ?? parseSource(code, file);
   const { scopes, bindings } = lexicalScopes(source, false);
-  const found = new Map<string, LocationWarning>();
-  function visit(node: Node) {
+  const found: LocationReference[] = [];
+  function visit(node: Node, parent?: Node) {
     const scope = scopes.get(node);
     if (!scope) return;
     let expression: string | undefined;
@@ -33,20 +36,30 @@ export function moduleLocations(code: string, file: string, analysis?: () => Sou
       for (let s: Scope | undefined = scope; s; s = s.parent) if (s.names.has(node.name)) { shadowed = true; break; }
       if (!isNonReferenceIdentifier(node) && !shadowed) expression = node.name;
     }
-    if (expression && !found.has(expression)) {
+    if (expression) {
       const point = node.loc!.start;
-      found.set(expression, { code: "BUNKO_MODULE_LOCATION", file, line: point.line, column: point.column + 1, expression });
+      found.push({ start: node.start!, end: node.end!, line: point.line, column: point.column + 1, expression, shorthand: is(parent, "ObjectProperty") && parent.shorthand && parent.value === node });
     }
-    forEachChild(node, visit);
+    for (const child of children(node)) visit(child, node);
   }
   visit(source);
+  return found;
+}
+
+/** The first reference to each location expression. Advisory syntax analysis only; neither imports nor application code are executed. */
+export function moduleLocations(code: string, file: string, analysis?: () => SourceFile): LocationWarning[] {
+  const found = new Map<string, LocationWarning>();
+  for (const { line, column, expression } of locationReferences(code, file, analysis)) if (!found.has(expression)) found.set(expression, { code: "BUNKO_MODULE_LOCATION", file, line, column, expression });
   return [...found.values()];
 }
 
 const moduleBuiltin = (node: Node | null | undefined) => ["module", "node:module"].includes(stringValue(node) ?? "");
 
+/** A literal resolve call with its source range, which `build.packageFiles` replaces with the relocated path. */
+export interface ResolveReference { start: number; end: number; line: number; column: number; specifier: string }
+
 /** Literal `require.resolve("<package>")` calls for bare specifiers, through the module's own `require`, one made by node:module's `createRequire`, or Bun's `import.meta.require` (which the bundler's `__require` helper aliases); `kept` names specifiers that still resolve at run time (builtins and runtime externals). Advisory syntax analysis only. */
-export function packageResolves(code: string, file: string, kept: (specifier: string) => boolean, analysis?: () => SourceFile): ResolveWarning[] {
+export function resolveReferences(code: string, file: string, kept: (specifier: string) => boolean, analysis?: () => SourceFile): ResolveReference[] {
   // Escaped identifiers also need parsing, even when their spelling hides the call.
   if (!/resolve|\\/.test(code)) return [];
   const source = analysis?.() ?? parseSource(code, file);
@@ -82,30 +95,40 @@ export function packageResolves(code: string, file: string, kept: (specifier: st
     }
     forEachChild(node, collect);
   })(source);
-  const found = new Map<string, ResolveWarning>();
+  const found: ResolveReference[] = [];
   function visit(node: Node) {
     if (is(node, "CallExpression") || is(node, "OptionalCallExpression")) {
       const access = member(node.callee), specifier = stringValue(node.arguments[0]);
-      if (access?.name === "resolve" && (is(access.base, "Identifier") || metaRequire(access.base)) && specifier !== undefined && specifier.length <= 512 && /^(?:@[a-zA-Z0-9_.-]+\/)?[a-zA-Z0-9_.-]+(?:\/[^\x00-\x1f\\]*)?$/.test(specifier) && !specifier.startsWith(".") && !kept(specifier) && !found.has(specifier)) {
+      if (access?.name === "resolve" && (is(access.base, "Identifier") || metaRequire(access.base)) && specifier !== undefined && specifier.length <= 512 && /^(?:@[a-zA-Z0-9_.-]+\/)?[a-zA-Z0-9_.-]+(?:\/[^\x00-\x1f\\]*)?$/.test(specifier) && !specifier.startsWith(".") && !kept(specifier)) {
         if (!is(access.base, "Identifier") || (binding(node, access.base.name) ? marked(created, node, access.base.name) : access.base.name === "require")) {
           const point = node.loc!.start;
-          found.set(specifier, { code: "BUNKO_PACKAGE_RESOLVE", file, line: point.line, column: point.column + 1, specifier });
+          found.push({ start: node.start!, end: node.end!, line: point.line, column: point.column + 1, specifier });
         }
       }
     }
     forEachChild(node, visit);
   }
   visit(source);
+  return found;
+}
+
+/** The first flagged call for each specifier. Advisory syntax analysis only. */
+export function packageResolves(code: string, file: string, kept: (specifier: string) => boolean, analysis?: () => SourceFile): ResolveWarning[] {
+  const found = new Map<string, ResolveWarning>();
+  for (const { line, column, specifier } of resolveReferences(code, file, kept, analysis)) if (!found.has(specifier)) found.set(specifier, { code: "BUNKO_PACKAGE_RESOLVE", file, line, column, specifier });
   return [...found.values()];
 }
 
-/** Package owning a context-relative file, or undefined for application code. Isolated layouts nest packages as node_modules/.bun/<id>/node_modules/<name>, so the final node_modules segment is authoritative. */
-export function locationPackage(file: string): string | undefined {
+/** Package owning a context-relative file and its directory, or undefined for application code. Isolated layouts nest packages as node_modules/.bun/<id>/node_modules/<name>, so the final node_modules segment is authoritative. */
+export function locationPackageDirectory(file: string): { name: string; directory: string } | undefined {
   const parts = file.split("/"), index = parts.lastIndexOf("node_modules");
   if (index < 0) return undefined;
   const width = parts[index + 1]?.startsWith("@") ? 2 : 1, name = parts.slice(index + 1, index + 1 + width).join("/");
-  return parts.length > index + 1 + width && packageName.test(name) && !name.startsWith(".") ? name : undefined;
+  return parts.length > index + 1 + width && packageName.test(name) && !name.startsWith(".") ? { name, directory: parts.slice(0, index + 1 + width).join("/") } : undefined;
 }
+
+/** Package owning a context-relative file, or undefined for application code. */
+export function locationPackage(file: string): string | undefined { return locationPackageDirectory(file)?.name; }
 
 /** Resolve flagged packages against the target's declared dependencies using package-level import edges; an undefined importer is application code. */
 export function locationPackages(flagged: Iterable<string>, declared: Iterable<string>, edges: Iterable<[importer: string | undefined, imported: string]>): LocationPackage[] {
@@ -125,7 +148,8 @@ export function locationPackages(flagged: Iterable<string>, declared: Iterable<s
 
 /** One actionable sentence naming the declared dependencies to externalize, or undefined when no dependency package was flagged. */
 /** Compile mode has no node_modules to keep a package in, so its advice names what works there instead of bunko.external. */
-export function locationHint(packages: LocationPackage[] | undefined, compile = false): string | undefined {
+/** `resolved` names packages that bundled code locates through `require.resolve`; compile-mode advice lists them for build.packageFiles as well. */
+export function locationHint(packages: LocationPackage[] | undefined, compile = false, resolved: string[] = []): string | undefined {
   if (!packages?.length) return undefined;
   const externals = new Set<string>(), reached = new Map<string, string[]>(), unknown: string[] = [];
   for (const item of packages) {
@@ -136,7 +160,11 @@ export function locationHint(packages: LocationPackage[] | undefined, compile = 
   const quoted = (names: Iterable<string>) => [...names].sort().map((name) => JSON.stringify(name)).join(", ");
   const parts: string[] = [];
   const through = reached.size ? ` (${[...reached].map(([via, names]) => `${names.join(", ")} reached through ${via}`).join("; ")})` : "";
-  if (compile) return `${quoted(new Set([...externals, ...unknown]))} ${externals.size + unknown.length === 1 ? "reads" : "read"} files relative to ${externals.size + unknown.length === 1 ? "its" : "their"} own location${through}, and a compiled executable has no node_modules to keep ${externals.size + unknown.length === 1 ? "it" : "them"} in (compile mode rejects bunko.external). Ship the files with bunko.assets or bunko.assetMappings and read them from that path, or build this application in bundle or source mode`;
+  if (compile) {
+    // build.packageFiles relocates the packages that read their own files, not the declared dependencies that load them.
+    const owners = [...new Set([...packages.map((item) => item.name), ...resolved])].sort(), many = externals.size + unknown.length !== 1, several = owners.length !== 1;
+    return `${quoted(new Set([...externals, ...unknown]))} ${many ? "read" : "reads"} files relative to ${many ? "their" : "its"} own location${through}, and a compiled executable has no node_modules to keep ${many ? "them" : "it"} in (compile mode rejects bunko.external). List ${quoted(owners)} in build.packageFiles with the paths inside ${several ? "each package that they read" : "the package that it reads"}, so bunko ships those files and points the code at them, or build this application in bundle or source mode`;
+  }
   if (externals.size) parts.push(`Add ${quoted(externals)} to bunko.external so ${externals.size === 1 ? "it stays" : "they stay"} in node_modules with ${externals.size === 1 ? "its" : "their"} module-relative files${through}`);
   if (unknown.length) parts.push(`${quoted(unknown)} ${unknown.length === 1 ? "is" : "are"} flagged inside node_modules without a declared dependency path; externalize the declared dependency that loads ${unknown.length === 1 ? "it" : "them"}`);
   return parts.join(". ");
