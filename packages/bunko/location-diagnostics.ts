@@ -62,10 +62,12 @@ export function locationReferences(code: string, file: string, analysis?: () => 
     forEachChild(node, imports);
   })(source);
   (function collect(node: Node) {
-    if (is(node, "VariableDeclarator") && is(node.id, "Identifier")) {
-      const init = unwrap(node.init), access = init ? member(init) : undefined, callee = is(init, "CallExpression") ? unwrap(init.callee) : undefined, scope = binding(node, node.id.name);
-      if (scope && is(init, "Identifier") && !/^_*require$/.test(init.name)) loaderCopies.push([node, node.id.name, init.name]);
-      if (scope && ((is(init, "Identifier") && /^_*require$/.test(init.name)) || access?.name === "require" || (callee && (is(callee, "Identifier") ? factories.has(callee.name) : member(callee)?.name === "createRequire")))) (loaders.get(scope) ?? loaders.set(scope, new Set()).get(scope)!).add(node.id.name);
+    // A declaration's initializer and a later plain assignment both give the binding a value.
+    const target = is(node, "VariableDeclarator") ? node.id : is(node, "AssignmentExpression") && node.operator === "=" ? unwrap(node.left) : undefined;
+    if (is(target, "Identifier")) {
+      const init = unwrap(is(node, "VariableDeclarator") ? node.init : (node as { right: Node }).right), access = init ? member(init) : undefined, callee = is(init, "CallExpression") ? unwrap(init.callee) : undefined, scope = binding(node, target.name);
+      if (scope && is(init, "Identifier") && !/^_*require$/.test(init.name)) loaderCopies.push([node, target.name, init.name]);
+      if (scope && ((is(init, "Identifier") && /^_*require$/.test(init.name)) || access?.name === "require" || (callee && (is(callee, "Identifier") ? factories.has(callee.name) : member(callee)?.name === "createRequire")))) (loaders.get(scope) ?? loaders.set(scope, new Set()).get(scope)!).add(target.name);
     }
     forEachChild(node, collect);
   })(source);
@@ -181,7 +183,8 @@ export function resolveReferences(code: string, file: string, kept: (specifier: 
     const written = is(node, "AssignmentExpression") ? node.left : (is(node, "ForOfStatement") || is(node, "ForInStatement")) ? node.left
       : is(node, "UpdateExpression") ? node.argument : is(node, "UnaryExpression") && node.operator === "delete" ? node.argument : undefined;
     // Replacing import.meta.require (or any object's require) is treated the same way.
-    if (written && memberTargets(written).some((target) => ["resolve", "require"].includes(member(target)?.name ?? ""))) resolveOverridden = true;
+    // A computed key whose value is unknown may name either property.
+    if (written && memberTargets(written).some((target) => { const name = member(target)?.name; return name === undefined || name === "resolve" || name === "require"; })) resolveOverridden = true;
     if (is(node, "UpdateExpression") && is(unwrap(node.argument), "Identifier")) write(node, (unwrap(node.argument) as { name: string }).name);
     if ((is(node, "ForOfStatement") || is(node, "ForInStatement")) && !is(node.left, "VariableDeclaration")) for (const name of targets(node.left)) write(node, name);
     // A parameter is a declaration too: a var of the same name shares its binding and its value from the caller.

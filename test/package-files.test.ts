@@ -191,6 +191,10 @@ test("resolver aliases of require and wrapped resolvers are recognized", () => {
   // A resolve anywhere inside what a loader loads stays, and a parameter is another possible value of a var alias.
   expect(resolveReferences('const req = require; require(flag ? req.resolve("r") : "node:path");\n', "x.js", () => false).map(({ loaded }) => loaded)).toEqual([true]);
   expect(resolveReferences('function locate(req) { if (!req) { var req = require; } return req.resolve("s"); }\n', "x.js", () => false).map(({ local }) => local)).toEqual([false]);
+  // A write through a computed key that is not a known name may replace resolve, so every call is left.
+  expect(resolveReferences('const req = require; req["re" + "solve"] = custom; req.resolve("t");\n', "x.js", () => false).map(({ local }) => local)).toEqual([false]);
+  expect(resolveReferences('const req = require; req[key] = custom; req.resolve("u");\n', "x.js", () => false).map(({ local }) => local)).toEqual([false]);
+  expect(resolveReferences('const req = require; req.cache = {}; req.resolve("v");\n', "x.js", () => false).map(({ local }) => local)).toEqual([true]);
   // A CommonJS module may replace its own require.
   expect(resolveReferences('require = require("node:module").createRequire("/elsewhere/index.js");\nrequire.resolve("f");\n', "x.js", () => false).map(({ local }) => local)).toEqual([false]);
 });
@@ -205,6 +209,8 @@ test("location references that a loader loads are left for Bun and reported", as
   expect(locationReferences(code, "x.js", undefined, true).map(({ loaded }) => loaded)).toEqual([true, true, true, false]);
   expect(locationReferences('const first = require; const load = first; load(__dirname + "/x");\n', "x.js", undefined, true).map(({ loaded }) => loaded)).toEqual([true]);
   expect(locationReferences('function f() { const load = r; load(__dirname); }\nconst r = require;\n', "x.js", undefined, true).map(({ loaded }) => loaded)).toEqual([true]);
+  // A loader assigned after its declaration is a loader too.
+  expect(locationReferences('let load;\nload = require;\nload(__dirname + "/x");\nlet other;\nother = 1;\nother(__dirname);\n', "x.js", undefined, true).map(({ loaded }) => loaded)).toEqual([true, false]);
   // A renamed createRequire still makes a loader.
   expect(locationReferences('import { createRequire as make } from "node:module";\nconst load = make(import.meta.url);\nload(__dirname + "/data.json");\nconst { createRequire: other } = require("module");\nconst again = other(__filename);\nagain(__dirname);\n', "x.js", undefined, true).map(({ expression, loaded }) => [expression, loaded])).toEqual([["import.meta.url", false], ["__dirname", true], ["__filename", false], ["__dirname", true]]);
   // A loader alias is a lexical binding: an unrelated parameter with the same name is not one.
