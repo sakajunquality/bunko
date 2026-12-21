@@ -45,6 +45,8 @@ export interface DiagnosticTarget {
   runtimePath: string;
   runtimeInjection?: "release";
   runtimeLibc: "glibc" | "musl";
+  /** Present only for the non-default x64 release build. */
+  runtimeCpu?: "modern";
   assets: string[];
   runtimeCertificateCount: number;
   runtimeSystemCaTrust: boolean;
@@ -96,7 +98,7 @@ export async function checkConfig(options: BuildOptions) {
     projects.push({ inheritedDefaults: project.inheritedDefaults, lockfileVersion: plan.lock?.lockfileVersion as number | undefined, entrypoints: project.entrypoints, defaultEntrypoint: project.defaultEntrypoint, assetMappings: project.assetMappings.map(publicAssetMapping), assetInputs, name: project.name, path: target.path || ".", entrypoint: project.entrypoint, mode: project.mode,
       platforms: project.platforms, dependencyStrategy: project.depsStrategy, depsSource: vendored ? "vendored" : "install",
       ...(vendored ? { vendored: { nativeRequired: project.nativeRequired ?? [], ignoredInputs, undeclaredImports: "not-performed" as const, moduleLocations: "not-performed" as const } } : {}), external: project.external, base: project.base ?? (project.runtimeKind === "node" ? nodeBase(project.nodeVersion!, project.runtimeLibc) : undefined), user: project.user, ports: project.ports,
-      ...(project.runtimeKind === "node" ? { runtimeKind: "node" as const, nodeVersion: project.nodeVersion, sourceTypeScript: false as const } : {}), workdir: project.workdir, runtimePath: project.bunPath, runtimeInjection: project.runtimeInject, runtimeLibc: project.runtimeLibc, assets: project.assets,
+      ...(project.runtimeKind === "node" ? { runtimeKind: "node" as const, nodeVersion: project.nodeVersion, sourceTypeScript: false as const } : {}), workdir: project.workdir, runtimePath: project.bunPath, runtimeInjection: project.runtimeInject, runtimeLibc: project.runtimeLibc, ...(project.runtimeCpu === "modern" ? { runtimeCpu: "modern" as const } : {}), assets: project.assets,
       runtimeCertificateCount: project.runtimeCAs.length, runtimeSystemCaTrust: project.runtimeSystemCaTrust, explicitAssetsOverrideGitignore: project.mode === "source", assetExcludes: project.assetExcludes, assetMode: project.assetMode, toolchainRequirements: project.toolchainRequirements, runtimeArgumentCount: project.runtimeArgs.length,
       environmentKeys: Object.keys(project.env).sort(), defineKeys: Object.keys(project.build.define).sort(), unmatchedAllowances });
   }

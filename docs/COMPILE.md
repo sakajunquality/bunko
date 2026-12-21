@@ -37,6 +37,16 @@ The image entrypoint runs the executable directly. A separately installed Bun co
 
 Targets are Linux amd64 and arm64. The default is glibc; `--runtime-libc musl` selects musl and, without an explicit base, the matching Bun Alpine image. The base must provide the correct loader and compatible shared libraries. A single executable is not a guarantee of static linking or independence from the operating system.
 
+### x64 runtime build
+
+On amd64, bunko embeds Bun's `baseline` release build by default. It runs on any x86-64 CPU but does not use AVX2. `runtime.cpu: "modern"` (or `--runtime-cpu modern`) embeds Bun's default x64 release instead, which requires AVX2:
+
+```json
+{ "bunko": { "mode": "compile", "runtime": { "cpu": "modern" } } }
+```
+
+Choose `modern` when every machine that runs the image supports AVX2, which holds for Cloud Run, current EC2 and GCE instance types and GitHub-hosted runners; on a CPU without AVX2 the executable exits with an illegal-instruction error at startup. Keep `baseline` when the deployment hardware is unknown or includes emulated x86-64. The official `oven/bun` images ship the non-baseline build, so a compile-mode image on `baseline` and a bundle- or source-mode image on those bases do not run the same runtime build; set `modern` before comparing their performance. arm64 has a single build and ignores the setting.
+
 For a registry build, authenticate first and replace the destination with your repository:
 
 ```sh

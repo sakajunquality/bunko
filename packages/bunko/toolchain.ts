@@ -3,6 +3,7 @@ import { spawn } from "../runtime/invocation.ts";
 import { supportedBunVersion, supportedBunRange } from "./bun-version.ts";
 import { runtimeELF, releaseRevision, type downloadRuntime } from "./runtime-download.ts";
 import { runtimeNotices } from "./runtime-notices.ts";
+import { runtimeCpuLabel } from "./libc.ts";
 import { locationHint, validateLocations, type LocationDiagnostics } from "./location-diagnostics.ts";
 import { aotWarningReader, type AotDiagnostics } from "./aot-diagnostics.ts";
 import { workerCode } from "./worker-code.ts";
@@ -190,12 +191,12 @@ export async function bundle(project: Project, toolchain: Toolchain, root: strin
     // Recompiling emitted JavaScript cannot embed Bun's serialized HTML manifest.
     // Additional outputs must not be silently discarded from the runtime image.
     if (Object.keys(outputs).length !== 1) throw new Error("Compile mode requires a single JavaScript output; use bundle mode for HTML, CSS or other emitted assets");
-    if (!compileRuntime || compileRuntime.metadata.libc !== project.runtimeLibc || compileRuntime.metadata.version !== toolchain.version || compileRuntime.metadata.expectedRevision !== toolchain.revision || compileRuntime.metadata.cpu !== (project.platform.architecture === "amd64" ? "x64-baseline" : "aarch64")) throw new Error("Compile mode requires a verified matching Bun release runtime");
+    if (!compileRuntime || compileRuntime.metadata.libc !== project.runtimeLibc || compileRuntime.metadata.version !== toolchain.version || compileRuntime.metadata.expectedRevision !== toolchain.revision || compileRuntime.metadata.cpu !== runtimeCpuLabel(project.platform, project.runtimeCpu)) throw new Error("Compile mode requires a verified matching Bun release runtime");
     const runtimePath = join(root, OUTPUT_DIRECTORY, "compile-runtime");
     await copyFile(compileRuntime.executable.source, runtimePath);
     const experimental = experimentalCompileFlags(project.build, toolchain.version, project.platform.architecture);
     const executable = "bunko-app";
-    const target = project.platform.architecture === "amd64" ? project.runtimeLibc === "musl" ? "bun-linux-x64-musl-baseline" : "bun-linux-x64-baseline" : project.runtimeLibc === "musl" ? "bun-linux-arm64-musl" : "bun-linux-arm64";
+    const target = project.platform.architecture === "amd64" ? `bun-linux-x64${project.runtimeLibc === "musl" ? "-musl" : ""}-${project.runtimeCpu}` : project.runtimeLibc === "musl" ? "bun-linux-arm64-musl" : "bun-linux-arm64";
     let compiledSuccessfully = false, aotWarnings: AotDiagnostics | undefined;
     try {
       const compiled = spawn([toolchain.path, "build", `./${candidates[0]![0]}`, "--compile", ...(project.runtimeArgs.length ? [`--compile-exec-argv=${project.runtimeArgs.join(" ")}`] : []), `--target=${target}`, `--compile-executable-path=${runtimePath}`, ...(project.build.minify ? ["--minify"] : []), ...experimental, `--outfile=${executable}`, `--config=${join(root, OUTPUT_DIRECTORY, "bunfig.toml")}`, "--env=disable", "--no-env-file"],
