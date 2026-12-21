@@ -149,13 +149,14 @@ if (import.meta.main) {
     const result = await guardedBuild(options);
     // Keep each diagnostic separate, with the class Bun assigned it, so the caller
     // can tell a resolver failure from a build error that merely mentions one.
-    if (!result.success) throw new AggregateError(result.logs.map((entry) => Object.assign(new Error(String(entry.message)), { name: String(entry.name || "BuildMessage") })), "Bun build failed");
+    // The source file lets the caller name the package a bundler error comes from.
+    if (!result.success) throw new AggregateError(result.logs.map((entry) => Object.assign(new Error(String(entry.message)), { name: String(entry.name || "BuildMessage"), file: typeof entry.position?.file === "string" ? entry.position.file : undefined })), "Bun build failed");
     await Bun.write(resolve(directory, "meta.json"), JSON.stringify(result.metafile));
     await Bun.write(resolve(directory, "validation.json"), JSON.stringify(result.validation));
     await Bun.write(resolve(directory, "locations.json"), JSON.stringify(result.locations));
   } catch (error) {
     const diagnostics = error instanceof AggregateError
-      ? (error.errors as Error[]).map((entry) => ({ name: entry.name, message: entry.message }))
+      ? (error.errors as (Error & { file?: string })[]).map((entry) => ({ name: entry.name, message: entry.message, ...(entry.file ? { file: entry.file } : {}) }))
       : [{ name: error instanceof Error ? error.name : "Error", message: error instanceof Error ? error.message : "Build worker failed" }];
     const message = diagnostics.map((entry) => entry.message).join("; ");
     await Bun.write(resolve(directory, "errors.json"), JSON.stringify(diagnostics));
