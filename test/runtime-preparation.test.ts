@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { runtimePreparation } from "../packages/bunko/runtime-preparation.ts";
 import type { downloadRuntime } from "../packages/bunko/runtime-download.ts";
 
-const toolchain = { path: "bun", version: "1.3.13", revision: "bf2e2cecf" };
+const toolchain = { path: "bun", version: "1.4.2", revision: "744846f84" };
 const arm = { os: "linux", architecture: "arm64" } as const;
 const x64 = { os: "linux", architecture: "amd64" } as const;
 

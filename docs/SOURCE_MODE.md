@@ -3,7 +3,7 @@
 `bunko build --mode source` packages the sanitized source snapshot without invoking the bundler and installs the complete Linux production dependency tree with the frozen lockfile and scripts disabled.
 
 ```sh
-bunko build . --mode source --base oven/bun:1.3.13-slim \
+bunko build . --mode source --base oven/bun:1.4.5-slim \
   --push=false --oci-layout output/image
 ```
 

@@ -64,7 +64,7 @@ bun run dev build examples/dependencies \
   --verify-deterministic --report .bunko-output/dependencies.json
 ```
 
-This example bundles `is-number` and externalizes `@node-rs/xxhash`. Its Linux native addon has run successfully on both platforms. Native dependencies require an explicit base containing their shared libraries; the example uses `oven/bun:1.3.13-slim`. Compatibility with arbitrary native packages or base ABIs is not established.
+This example bundles `is-number` and externalizes `@node-rs/xxhash`. Its Linux native addon has run successfully on both platforms. Native dependencies require an explicit base containing their shared libraries; the example uses `oven/bun:1.4.5-slim`. Compatibility with arbitrary native packages or base ABIs is not established.
 
 Layer order is `base → deps (if needed) → assets (if present) → app`. The production strategy retains production dependencies and excludes dev dependencies. A source-only rebuild can avoid dependency and asset transfers. Build dependencies are still prepared for bundling on cache hits.
 

@@ -12,7 +12,7 @@ import { offlineOptions } from "../packages/bunko/offline.ts";
 import { build } from "../packages/bunko/build.ts";
 import { downloadRuntime } from "../packages/bunko/runtime-download.ts";
 import { selectToolchain } from "../packages/bunko/toolchain.ts";
-import { baseLayout, cli, project, temporary, hostNotice } from "./helpers.ts";
+import { baseLayout, cli, project, temporary } from "./helpers.ts";
 import { dependencyFixture } from "./dependency-fixture.ts";
 import { runImage } from "./run-image.ts";
 const roots: string[] = [];
@@ -60,7 +60,7 @@ test("CLI prepares bases and disables implicit publication for offline builds", 
   const directory = await root(), base = await baseLayout(join(directory, "base")), source = await project(join(directory, "source"));
   const child = Bun.spawn([process.execPath, "packages/bunko/cli.ts", "prepare-base", "--base-layout", base, "--oci-layout", join(directory, "prepared")], { stdout: "pipe", stderr: "pipe" });
   const [out, error, exit] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
-  expect(exit).toBe(0); expect(error).toBe(hostNotice); expect(JSON.parse(out).status).toBe("prepared");
+  expect(exit).toBe(0); expect(error).toBe(""); expect(JSON.parse(out).status).toBe("prepared");
   const result = await cli(["build", source, "--offline", "--base-layout", join(directory, "prepared"), "--oci-layout", join(directory, "image")]);
   expect(result.exit).toBe(0); expect(result.stdout).toBe("");
   const bad = await cli(["build", source, "--offline", "--push=true", "--base-layout", base]);

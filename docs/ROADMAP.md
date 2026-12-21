@@ -12,7 +12,6 @@ Bunko is pre-1.0. This page describes direction, not release dates, and it does 
 
 ## Scheduled maintenance
 
-- Bun 1.3 support is deprecated since v0.12.12 and will be removed in a later release. See [compatibility](COMPATIBILITY.md).
 - The bundled parser stays on Babel 7 until its legacy import-assertion handling is reviewed; that review is due before June 2027. See [source parser](PARSER.md).
 - Each new Bun release line needs pinned runtime archives and runtime checks before the supported range widens.
 

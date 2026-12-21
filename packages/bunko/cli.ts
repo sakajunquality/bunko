@@ -4,7 +4,7 @@ import { credentialLogin, passwordFromStdin } from "../oci/credential-config.ts"
 import { authCheck } from "./auth-check.ts";
 import { verifyKeylessImage } from "./keyless.ts";
 import { runInvocation } from "../runtime/invocation.ts";
-import { bunDeprecation, deprecatedBunVersion, supportedBunVersion, supportedBunRange } from "./bun-version.ts";
+import { supportedBunVersion, supportedBunRange } from "./bun-version.ts";
 import { RebaseDecisionError } from "./rebase-decision.ts";
 import { baseStatus, rebaseTargets, rebasePolicyTemplate } from "./rebase-operations.ts";
 import { rebase } from "./rebase.ts";
@@ -237,7 +237,7 @@ export function booleanArguments(argv: string[], options: Record<string, { type:
 export async function main(argv: string[]): Promise<number> {
   let jsonProgress = false, rebaseDryRun = false;
   try {
-    if (!supportedBunVersion(Bun.version)) throw new Error(`Bunko requires Bun ${supportedBunRange} (received ${Bun.version}). Upgrade Bun, or use bunko 0.1.4 for Bun 1.3.11/1.3.12.`);
+    if (!supportedBunVersion(Bun.version)) throw new Error(`Bunko requires Bun ${supportedBunRange} (received ${Bun.version}). Upgrade Bun, or use bunko 0.12.13 for Bun 1.3.13 and later 1.3 patches.`);
     const options = {
       "image-label": { type: "string", multiple: true },
       "image-annotation": { type: "string", multiple: true },
@@ -356,8 +356,6 @@ export async function main(argv: string[]): Promise<number> {
     if (values.help || !argv.length) { process.stdout.write(help); return 0; }
     const [command, path = ".", ...rest] = positionals;
     if (values.version || command === "version") { process.stdout.write(`${VERSION}\n`); return 0; }
-    // Every working command says so once on stderr; help and version stay silent.
-    if (deprecatedBunVersion(Bun.version)) process.stderr.write(jsonProgress ? JSON.stringify({ schemaVersion: 1, type: "warning", message: bunDeprecation }) + "\n" : `bunko: warning: ${bunDeprecation}\n`);
     validateCommandOptions(command ?? "", parsed.tokens.filter((token) => token.kind === "option").map((token) => token.name));
     if (values["tag-conflict"] !== undefined && !["fail", "skip"].includes(values["tag-conflict"])) throw new Error("Tag conflict policy must be fail or skip");
     const tagConflict = values["tag-conflict"] as "fail" | "skip" | undefined;

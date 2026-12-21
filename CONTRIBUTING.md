@@ -12,7 +12,7 @@ For a larger feature, open an issue before writing code. The [roadmap](docs/ROAD
 
 ## Development setup
 
-You need Bun `>=1.3.13 <1.4 || >=1.4.2 <1.6`. The unit tests also need Python 3, OpenSSL and `tar` on PATH; signed-runtime cases need `gpgv` and are skipped without it.
+You need Bun `>=1.4.2 <1.6`. The unit tests also need Python 3, OpenSSL and `tar` on PATH; signed-runtime cases need `gpgv` and are skipped without it.
 
 ```sh
 bun install --frozen-lockfile --ignore-scripts
