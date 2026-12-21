@@ -9,6 +9,7 @@ export const persistedFormats = {
   "rebase-report": { versions: [1] },
   "base-status-report": { versions: [1] },
   "push-layout-report": { versions: [1] },
+  "merge-layouts-report": { versions: [1] },
 } as const;
 export type PersistedFormat = keyof typeof persistedFormats;
 

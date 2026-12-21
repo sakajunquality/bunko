@@ -16,7 +16,7 @@ import { imageSizeSummary } from "./image-size.ts";
 import { cacheLocations, canonicalCachePath } from "./cache-backend-options.ts";
 import { assertCosign } from "./cosign.ts";
 import { gitLabels, revisionTag, validateGitMetadataOptions } from "./source-metadata.ts";
-import { buildParameters } from "./build-parameters.ts";
+import { buildParameters, configDigest } from "./build-parameters.ts";
 import { runtimeCAEnvironment, runtimeCA, assertBaseDataPaths, assertBaseWorkdir, type RuntimeCA } from "./runtime-ca.ts";
 import { assetPolicy } from "./asset-policy.ts";
 import { assertToolchain } from "./toolchain-policy.ts";
@@ -141,7 +141,7 @@ export async function assertReportWritable(path: string): Promise<void> {
   if (info.size <= 32 * 1024 * 1024) {
     try { value = JSON.parse(await readFile(path, "utf8")); } catch { /* Non-report files must stay untouched. */ }
   }
-  const formats: Record<string, PersistedFormat> = { build: "build-report", resolve: "resolve-report", apply: "apply-report", rebase: "rebase-report", "base-status": "base-status-report", "push-layout": "push-layout-report" };
+  const formats: Record<string, PersistedFormat> = { build: "build-report", resolve: "resolve-report", apply: "apply-report", rebase: "rebase-report", "base-status": "base-status-report", "push-layout": "push-layout-report", "merge-layouts": "merge-layouts-report" };
   if (value && typeof value.command === "string" && Object.hasOwn(formats, value.command)) assertFormatVersion(formats[value.command]!, value.schemaVersion);
   const status = value?.status === "success" || value?.status === "failed";
   if (value && value.command === undefined && (
@@ -150,7 +150,7 @@ export async function assertReportWritable(path: string): Promise<void> {
   const report = value && (
     value.schemaVersion === 2 && typeof value.target === "string" && Array.isArray(value.images) && value.root && typeof value.root === "object" && "digest" in value.root ||
     value.schemaVersion === 3 && status && Array.isArray(value.targets) ||
-    value.schemaVersion === 1 && status && ["push-layout", "rebase"].includes(String(value.command)) ||
+    value.schemaVersion === 1 && status && ["push-layout", "merge-layouts", "rebase"].includes(String(value.command)) ||
     value.schemaVersion === 1 && value.command === "base-status" && Array.isArray(value.results) ||
     value.schemaVersion === 4 && status && value.command === "resolve" ||
     value.schemaVersion === 5 && status && value.command === "apply"
@@ -638,7 +638,7 @@ async function prepareBuild(options: BuildOptions, context: BuildContext): Promi
           inheritBaseOciLabels: project.inheritBaseOciLabels, annotations: { ...project.annotations, ...baseAnnotations(base.descriptor.digest) }, args: project.entrypoints ? [`${project.workdir}/${application.entry}`, ...project.args] : project.args, workdir: project.mode === "source" ? join(project.workdir, project.targetPath) : project.workdir, user: project.user, env: { ...project.env, ...caEnvironment }, ports: project.ports,
           labels: { ...project.labels, ...git, ...(project.runtimeKind === "node" ? { "org.bunko.runtime.kind": "node", "org.bunko.node.version": project.nodeVersion! } : {}), "org.bunko.version": VERSION, "org.bunko.builder.digest": context.builder.digest, "org.bunko.mode": project.mode, "org.bunko.runtime.libc": project.runtimeLibc,
             "org.bunko.base.digest": base.descriptor.digest, ...(base.indexDigest ? { "org.bunko.base.index.digest": base.indexDigest } : {}),
-            "org.bunko.source.digest": sourceDigest, "org.bunko.bun.version": toolchain.version, "org.bunko.bun.revision": toolchain.revision, "org.bunko.pack.format": packFormat,
+            "org.bunko.source.digest": sourceDigest, "org.bunko.config.digest": configDigest(project), "org.bunko.bun.version": toolchain.version, "org.bunko.bun.revision": toolchain.revision, "org.bunko.pack.format": packFormat,
             ...(project.depsSource === "vendored" ? { [vendoredOriginLabel]: "vendored" } : {}) },
         }, true);
         if (iteration === 1) for (const missing of capabilities.missingFromBase) log(`BUNKO_MISSING_BASE_LIBRARY: base lacks ${missing.name}, required by ${missing.requiredBy}; application libraries outside its RUNPATH/RPATH and runtime loader compatibility remain unchecked\n`);
