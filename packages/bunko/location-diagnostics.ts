@@ -52,11 +52,17 @@ export function locationReferences(code: string, file: string, analysis?: () => 
   const { scopes, bindings } = lexicalScopes(source, classHeritage);
   // Bindings declared from a resolver; a false match only leaves a reference unrelocated and reported.
   const binding = (node: Node, name: string) => { for (let scope: Scope | undefined = scopes.get(node); scope; scope = scope.parent) if (scope.names.has(name)) return scope; };
-  const loaders = new Map<Scope, Set<string>>();
+  const loaders = new Map<Scope, Set<string>>(), factories = new Set(["createRequire"]);
+  // createRequire may be imported or destructured under another name.
+  (function imports(node: Node) {
+    if (is(node, "ImportDeclaration") && moduleBuiltin(node.source)) for (const item of node.specifiers) if (is(item, "ImportSpecifier") && propertyName(item.imported) === "createRequire") factories.add(item.local.name);
+    if (is(node, "VariableDeclarator") && is(node.id, "ObjectPattern")) for (const item of node.id.properties) if (is(item, "ObjectProperty") && !item.computed && propertyName(item.key) === "createRequire" && is(item.value, "Identifier")) factories.add(item.value.name);
+    forEachChild(node, imports);
+  })(source);
   (function collect(node: Node) {
     if (is(node, "VariableDeclarator") && is(node.id, "Identifier")) {
       const init = unwrap(node.init), access = init ? member(init) : undefined, callee = is(init, "CallExpression") ? unwrap(init.callee) : undefined, scope = binding(node, node.id.name);
-      if (scope && ((is(init, "Identifier") && /^_*require$/.test(init.name)) || access?.name === "require" || (callee && (is(callee, "Identifier") ? callee.name === "createRequire" : member(callee)?.name === "createRequire")))) (loaders.get(scope) ?? loaders.set(scope, new Set()).get(scope)!).add(node.id.name);
+      if (scope && ((is(init, "Identifier") && /^_*require$/.test(init.name)) || access?.name === "require" || (callee && (is(callee, "Identifier") ? factories.has(callee.name) : member(callee)?.name === "createRequire")))) (loaders.get(scope) ?? loaders.set(scope, new Set()).get(scope)!).add(node.id.name);
     }
     forEachChild(node, collect);
   })(source);
@@ -148,6 +154,11 @@ export function resolveReferences(code: string, file: string, kept: (specifier: 
     : is(target, "ArrayPattern") ? target.elements.flatMap((element) => targets(element))
     : is(target, "ObjectPattern") ? target.properties.flatMap((property) => targets(is(property, "ObjectProperty") ? property.value : property.argument))
     : is(target, "AssignmentPattern") ? targets(target.left) : is(target, "RestElement") ? targets(target.argument) : []; };
+  /** Member expressions that an assignment or loop target writes, through any destructuring pattern. */
+  const memberTargets = (node: Node | null | undefined): Node[] => { const target = unwrap(node); return !target ? []
+    : is(target, "ArrayPattern") ? target.elements.flatMap((element) => memberTargets(element))
+    : is(target, "ObjectPattern") ? target.properties.flatMap((property) => memberTargets(is(property, "ObjectProperty") ? property.value : property.argument))
+    : is(target, "AssignmentPattern") ? memberTargets(target.left) : is(target, "RestElement") ? memberTargets(target.argument) : member(target) ? [target] : []; };
   /** `import.meta.require`: Bun's module-relative resolver, and what its bundler assigns to `__require` for the bun target. */
   const metaRequire = (node: Node | null | undefined) => { const inner = unwrap(node), access = inner ? member(inner) : undefined, base = unwrap(access?.base); return access?.name === "require" && is(base, "MetaProperty") && base.meta.name === "import" && base.property.name === "meta"; };
   (function collect(node: Node) {
@@ -157,8 +168,9 @@ export function resolveReferences(code: string, file: string, kept: (specifier: 
     // An alias that is assigned again may hold any resolver, so it no longer counts as starting at this module.
     if (is(node, "AssignmentExpression")) for (const name of targets(node.left)) write(node, name);
     // Resolvers share their resolve method with their aliases, so overriding it anywhere leaves every call to run.
-    const overridden = is(node, "AssignmentExpression") ? unwrap(node.left) : is(node, "UnaryExpression") && node.operator === "delete" ? unwrap(node.argument) : undefined;
-    if (overridden && member(overridden)?.name === "resolve") resolveOverridden = true;
+    const written = is(node, "AssignmentExpression") ? node.left : (is(node, "ForOfStatement") || is(node, "ForInStatement")) ? node.left
+      : is(node, "UpdateExpression") ? node.argument : is(node, "UnaryExpression") && node.operator === "delete" ? node.argument : undefined;
+    if (written && memberTargets(written).some((target) => member(target)?.name === "resolve")) resolveOverridden = true;
     if (is(node, "UpdateExpression") && is(unwrap(node.argument), "Identifier")) write(node, (unwrap(node.argument) as { name: string }).name);
     if ((is(node, "ForOfStatement") || is(node, "ForInStatement")) && !is(node.left, "VariableDeclaration")) for (const name of targets(node.left)) write(node, name);
     // A function-scoped binding can be declared more than once, and every further declaration may write it.
