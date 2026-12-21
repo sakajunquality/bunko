@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a vulnerability
+    url: https://github.com/sakajunquality/bunko/security/advisories/new
+    about: Report security issues privately. Do not open a public issue.
+  - name: Documentation
+    url: https://github.com/sakajunquality/bunko/blob/main/docs/README.md
+    about: Guides for configuration, registries, CI and build modes.

@@ -1,0 +1,90 @@
+name: Bug report
+description: A build fails, an image does not run, or bunko behaves differently from its documentation
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Remove tokens, private hostnames and customer data from everything you paste.
+        Do not report vulnerabilities here; use [private vulnerability reporting](https://github.com/sakajunquality/bunko/security/advisories/new).
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you ran, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: The exact command, and the smallest project that shows the problem. A link to a repository is ideal.
+      placeholder: |
+        bunko build . --repo ghcr.io/OWNER --platform linux/amd64,linux/arm64
+    validations:
+      required: true
+  - type: input
+    id: bunko-version
+    attributes:
+      label: bunko version
+      description: Output of `bunko version`.
+      placeholder: 0.12.13
+    validations:
+      required: true
+  - type: input
+    id: bun-version
+    attributes:
+      label: Bun version
+      description: Output of `bun --version` on the build host.
+      placeholder: 1.4.5
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How bunko is installed
+      options:
+        - npm or bunx
+        - setup-bunko Action
+        - CLI container
+        - Release asset (bunko.js)
+        - Source checkout
+    validations:
+      required: true
+  - type: input
+    id: host
+    attributes:
+      label: Build host
+      description: Operating system and architecture, and the CI service if any.
+      placeholder: macOS 15 arm64, or ubuntu-24.04 on GitHub Actions
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Build mode
+      options:
+        - bundle (default)
+        - source
+        - compile
+        - Not a build (resolve, apply, rebase, other)
+    validations:
+      required: true
+  - type: textarea
+    id: config
+    attributes:
+      label: Configuration
+      description: The `bunko` section of `package.json`, plus the base image and registry involved.
+      render: json
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Diagnostics
+      description: Output of `bunko doctor PATH --format json`, if the command runs.
+      render: json
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: The error output. For a failure inside the built image, include the container's output as well.
+      render: text
