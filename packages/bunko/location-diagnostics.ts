@@ -73,6 +73,7 @@ export function resolveReferences(code: string, file: string, kept: (specifier: 
   // createRequire initialized. A local binding named `require` is the runtime resolver only as one of those.
   type Bindings = Map<Scope, Set<string>>;
   const factories: Bindings = new Map(), modules: Bindings = new Map(), created: Bindings = new Map(), metaAliases: Bindings = new Map(), reassigned: Bindings = new Map();
+  const declarations = new Map<Scope, Map<string, number>>();
   const mark = (set: Bindings, node: Node, name: string) => { const scope = binding(node, name); if (scope) (set.get(scope) ?? set.set(scope, new Set()).get(scope)!).add(name); };
   const marked = (set: Bindings, node: Node, name: string) => { const scope = binding(node, name); return scope !== undefined && set.get(scope)?.has(name) === true; };
   /** `require("node:module")` through the module's own, unshadowed require. */
@@ -101,6 +102,14 @@ export function resolveReferences(code: string, file: string, kept: (specifier: 
     if (is(node, "AssignmentExpression")) for (const name of targets(node.left)) mark(reassigned, node, name);
     if (is(node, "UpdateExpression") && is(node.argument, "Identifier")) mark(reassigned, node, node.argument.name);
     if ((is(node, "ForOfStatement") || is(node, "ForInStatement")) && !is(node.left, "VariableDeclaration")) for (const name of targets(node.left)) mark(reassigned, node, name);
+    // A function-scoped binding can be declared more than once, and every further declaration may write it.
+    if (is(node, "VariableDeclarator")) for (const name of targets(node.id)) {
+      const scope = binding(node, name);
+      if (!scope) continue;
+      const counts = declarations.get(scope) ?? declarations.set(scope, new Map()).get(scope)!, count = (counts.get(name) ?? 0) + 1;
+      counts.set(name, count);
+      if (count > 1) mark(reassigned, node, name);
+    }
     if (is(node, "VariableDeclarator") && is(node.id, "Identifier") && is(node.init, "CallExpression")) {
       const callee = node.init.callee, access = member(callee);
       if (is(callee, "Identifier") ? marked(factories, node.init, callee.name) : access?.name === "createRequire" && (is(access.base, "Identifier") ? marked(modules, node.init, access.base.name) : requiresModule(access.base))) mark(created, node, node.id.name);
@@ -110,7 +119,7 @@ export function resolveReferences(code: string, file: string, kept: (specifier: 
   const found: ResolveReference[] = [];
   /** The call's result is what a `require(...)`, `import.meta.require(...)` or `import(...)` loads. */
   const loads = (node: Node, parent?: Node) => is(parent, "ImportExpression") ? parent.source === node
-    : (is(parent, "CallExpression") || is(parent, "OptionalCallExpression")) && parent.arguments[0] === node && (is(parent.callee, "Import") || (is(parent.callee, "Identifier") ? /^_*require$/.test(parent.callee.name) : member(parent.callee)?.name === "require"));
+    : (is(parent, "CallExpression") || is(parent, "OptionalCallExpression")) && parent.arguments[0] === node && (is(parent.callee, "Import") || (is(parent.callee, "Identifier") ? /^_*require$/.test(parent.callee.name) || marked(created, parent, parent.callee.name) : member(parent.callee)?.name === "require"));
   function visit(node: Node, parent?: Node) {
     if (is(node, "CallExpression") || is(node, "OptionalCallExpression")) {
       const access = member(node.callee), specifier = stringValue(node.arguments[0]);

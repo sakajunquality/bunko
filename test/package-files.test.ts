@@ -148,12 +148,19 @@ test("a resolve whose result is loaded is marked, so relocation leaves it a runt
   // Bun rejects these loads itself today; a literal would turn them into build-time imports of an image path.
   const code = 'require(require.resolve("a")); import(require.resolve("b")); import.meta.require(require.resolve("c")); __require(require.resolve("d")); path.dirname(require.resolve("e"));\n';
   expect(resolveReferences(code, "x.js", () => false).map(({ specifier, loaded }) => [specifier, loaded])).toEqual([["a", true], ["b", true], ["c", true], ["d", true], ["e", false]]);
+  // A resolver alias loads too, whatever its name.
+  expect(resolveReferences('const load = import.meta.require; load(require.resolve("f")); const other = (x) => x; other(require.resolve("g"));\n', "x.js", () => false).map(({ specifier, loaded }) => [specifier, loaded])).toEqual([["f", true], ["g", false]]);
 });
 
 test("aliases written through patterns or loops are not treated as starting at the calling module", () => {
   const prefix = "const elsewhere = require(\"node:module\").createRequire(\"/x.js\");\n";
   for (const write of ["[req] = [elsewhere];", "({ req } = { req: elsewhere });", "for (req of [elsewhere]) {}", "for (req in {}) {}", "[...req] = [];", "({ a: req = elsewhere } = {});"]) {
     const code = `${prefix}let req = import.meta.require;\n${write}\nreq.resolve("probe");\n`;
+    expect(resolveReferences(code, "x.js", () => false).map((call) => call.local)).toEqual([false]);
+  }
+  // A second declaration of a function-scoped binding writes it too.
+  for (const write of ["var req = elsewhere;", "for (var req of [elsewhere]) {}", "var { req } = { req: elsewhere };"]) {
+    const code = `${prefix}var req = import.meta.require;\n${write}\nreq.resolve("probe");\n`;
     expect(resolveReferences(code, "x.js", () => false).map((call) => call.local)).toEqual([false]);
   }
   expect(resolveReferences(`let req = import.meta.require;\nreq.resolve("probe");\n`, "x.js", () => false).map((call) => call.local)).toEqual([true]);
@@ -256,6 +263,8 @@ test("build.packageFiles rejects unsupported keys, paths, externals and source m
   await expect(load({ build: { packageFiles: [] } })).rejects.toThrow("build.packageFiles");
   await expect(load({ external: ["pkg"], build: { packageFiles: { pkg: ["data"] } } }, { dependencies: { pkg: "1.0.0" } })).rejects.toThrow("is in bunko.external");
   await expect(load({ mode: "source", build: { packageFiles: { pkg: ["data"] } } })).rejects.toThrow("Source mode does not accept bundler build settings");
+  // Relocation resolves with Bun's conditions, which a Node runtime would not apply.
+  await expect(load({ runtime: { kind: "node" }, build: { packageFiles: { pkg: ["data"] } } })).rejects.toThrow("build.packageFiles is not supported with runtime.kind node");
   expect((await load({ build: { packageFiles: { pkg: ["data", "package.json"], "@scope/name": ["build/protos"] } } })).build.packageFiles).toEqual({ pkg: ["data", "package.json"], "@scope/name": ["build/protos"] });
   expect((await load({ build: { packageFiles: {} } })).build.packageFiles).toBeUndefined();
 });
