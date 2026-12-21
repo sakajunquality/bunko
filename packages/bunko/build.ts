@@ -141,7 +141,7 @@ export async function assertReportWritable(path: string): Promise<void> {
   if (info.size <= 32 * 1024 * 1024) {
     try { value = JSON.parse(await readFile(path, "utf8")); } catch { /* Non-report files must stay untouched. */ }
   }
-  const formats: Record<string, PersistedFormat> = { build: "build-report", resolve: "resolve-report", apply: "apply-report", rebase: "rebase-report", "base-status": "base-status-report", "push-layout": "push-layout-report" };
+  const formats: Record<string, PersistedFormat> = { build: "build-report", resolve: "resolve-report", apply: "apply-report", rebase: "rebase-report", "base-status": "base-status-report", "push-layout": "push-layout-report", "merge-layouts": "merge-layouts-report" };
   if (value && typeof value.command === "string" && Object.hasOwn(formats, value.command)) assertFormatVersion(formats[value.command]!, value.schemaVersion);
   const status = value?.status === "success" || value?.status === "failed";
   if (value && value.command === undefined && (
@@ -150,7 +150,7 @@ export async function assertReportWritable(path: string): Promise<void> {
   const report = value && (
     value.schemaVersion === 2 && typeof value.target === "string" && Array.isArray(value.images) && value.root && typeof value.root === "object" && "digest" in value.root ||
     value.schemaVersion === 3 && status && Array.isArray(value.targets) ||
-    value.schemaVersion === 1 && status && ["push-layout", "rebase"].includes(String(value.command)) ||
+    value.schemaVersion === 1 && status && ["push-layout", "merge-layouts", "rebase"].includes(String(value.command)) ||
     value.schemaVersion === 1 && value.command === "base-status" && Array.isArray(value.results) ||
     value.schemaVersion === 4 && status && value.command === "resolve" ||
     value.schemaVersion === 5 && status && value.command === "apply"

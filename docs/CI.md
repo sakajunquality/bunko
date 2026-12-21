@@ -35,6 +35,51 @@ The `images` output is a JSON array containing every selected target, its root d
 
 Inputs include comma-separated `platforms`, and newline-separated `targets`, `tags`, `cache-from` and `asset-contexts`. `base`, `base-layout`, `runtime-inject`, `mode`, `cache-dir`, `cache-repo`, `cache-write`, `install-cache` and `image-user` map to their CLI counterparts, and `bare: 'true'` passes `--bare` (exactly one target). `report` selects the build report path instead of the default file in the runner temporary directory; the `report` output returns whichever path was used, and CLI 0.1.0 refuses an existing file; 0.1.1 replaces a recognizable prior Bunko report while protecting other existing files. The `install-cache`, `bare`, `image-user` and `report` inputs require an Action commit that includes them. `deps-strategy` (`production` or `closure`) and `deps-source` (`install` or `vendored`) map to `--deps-strategy` and `--deps-source`. Both inputs require the v0.12.10 build Action shown above or a later revision; an older revision does not recognize them. Any other value fails the step before the CLI runs, and an empty value leaves `bunko.deps.strategy` and `bunko.depsSource` in package configuration authoritative. `deps-source` also requires bunko >=0.12.8; the Action checks that the installed CLI's help advertises `--deps-source` before building and names the input to omit otherwise. A vendored build packages the `node_modules` tree already present under `path`, so produce it in an earlier workflow step; see [vendored dependencies](SOURCE_MODE.md#vendored-dependencies). `git-metadata-from` maps to `--git-metadata-from`; it requires an Action revision that includes it and bunko >=0.12.11, checked the same way; set it to the checkout (for example `.`) when `path` is a staging directory outside the repository. `cache`, `cache-key` and `cache-restore-keys` configure [the GitHub Actions cache](#the-github-actions-cache) and reach no CLI option. Use package configuration for application settings and the CLI directly for options outside the Action's input surface. No input is evaluated by a shell. Setup and build are separate steps so credential helpers and `gpgv` can be installed explicitly when required.
 
+## One job per platform
+
+When each platform has to be built on a host of that platform, for example with `build.aot`, build single-platform layouts in a matrix and merge them in a final job. `merge-layouts` verifies that the layouts are builds of the same image; see [merging per-platform builds](OPERATIONS.md#merging-per-platform-builds).
+
+```yaml
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, platform: linux/amd64, name: amd64 }
+          - { runner: ubuntu-24.04-arm, platform: linux/arm64, name: arm64 }
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: sakajunquality/setup-bunko@c46eb7583bdf5cf5c77895399e421199e3f27b9c # v0.3.0
+      - run: bunko build . --platform ${{ matrix.platform }} --push=false --oci-layout "$RUNNER_TEMP/layout" --sbom --provenance
+      - run: tar -C "$RUNNER_TEMP" -cf "$RUNNER_TEMP/layout.tar" layout
+      - uses: actions/upload-artifact@v4
+        with:
+          name: layout-${{ matrix.name }}
+          path: ${{ runner.temp }}/layout.tar
+  merge:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: sakajunquality/setup-bunko@c46eb7583bdf5cf5c77895399e421199e3f27b9c # v0.3.0
+      - uses: actions/download-artifact@v4
+        with:
+          path: layouts
+      - run: for name in amd64 arm64; do mkdir "$name" && tar -C "$name" -xf "layouts/layout-$name/layout.tar"; done
+      - run: bunko merge-layouts amd64/layout arm64/layout --repo "ghcr.io/${{ github.repository }}" --tag "${{ github.sha }}" --auth-source github
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+```
+
+`merge-layouts` is available from the release after v0.13.0, so the setup step has to select a CLI version that has it. The layouts travel as tar archives so that they arrive exactly as written; artifact upload does not preserve file permissions. Pin the upload and download Actions to commits as the other examples do. The build Action builds every platform in one job and has no merge input; use the CLI as shown.
+
 ## Job summary
 
 The build Action appends a `### bunko build` section to `$GITHUB_STEP_SUMMARY`: the CLI version and the built target(s), a per-phase table of completed timings (one row per phase, summed across runs, slowest first, with a platform column when the build covers more than one platform), then one line each for cache status per kind, generated layer sizes with the stored total, and publication counts with uploaded bytes and elapsed time, followed by the published immutable reference when the build published one. Multi-target builds get one block per target. This replaces the per-workflow `jq` steps that read the same numbers out of the report.

@@ -22,6 +22,38 @@ The initial contract supports standalone bundle targets with explicit runtime ex
 
 `push-layout` publishes exactly one runnable root (with its subject artifacts), or one standalone artifact, to an exact repository. Repeat `--tag` for optional tags. It prints the immutable reference only after success.
 
+## Merging per-platform builds
+
+Some builds have to run one platform at a time, each on a host of that platform: `build.aot` cannot cross-compile, a dependency may build native code at install time, or each platform is tested on real hardware before publication. `merge-layouts` combines the resulting layouts into one multi-platform image:
+
+```sh
+# on a linux/amd64 host
+bunko build . --platform linux/amd64 --push=false --oci-layout out/amd64
+# on a linux/arm64 host
+bunko build . --platform linux/arm64 --push=false --oci-layout out/arm64
+# on any host
+bunko merge-layouts out/amd64 out/arm64 --repo ghcr.io/OWNER/APP --tag v1
+```
+
+It takes two or more layout directories and `--oci-layout DIR`, `--repo REPOSITORY` (an exact repository, as for `push-layout`, with optional `--tag`, `--tag-conflict` and registry options), or both. With `--repo` it prints the immutable reference; otherwise it prints the digest of the merged index. Each input must hold one image index written by `bunko build --oci-layout` for a single target; an input may hold more than one platform, and no platform may appear twice.
+
+The merge does not rebuild anything. Platform manifests are copied unchanged and keep their digests, and so do the artifacts attached to them, such as SBOMs. The merged index lists the platforms in a fixed order, so the same inputs give the same index whatever their order, and per-platform builds of one source give the index that a single `--platform linux/amd64,linux/arm64` build produces.
+
+The inputs must be builds of the same image. The merge fails when they disagree on:
+
+- the image name, or the annotations of the image index, which include the base image index;
+- any `org.bunko.*` label other than the per-platform base manifest (`org.bunko.base.digest`, `org.bunko.rebase.metadata`): the source digest, which covers the lockfile and `package.json`, the bunko version and builder digest, the Bun toolchain, the mode, the packing format, the runtime libc and the base index digest;
+- `org.opencontainers.image.revision` or `org.opencontainers.image.source`;
+- whether a provenance attestation is present.
+
+Every blob is copied through a digest and size check before anything is written or published.
+
+`--provenance` attests the image index of each build, and the merged index has a different digest. The merge therefore writes a new SLSA provenance statement for the merged index, with build type `https://github.com/sakajunquality/bunko/merge-layouts/v1`. It names each platform manifest and each original statement by digest in `resolvedDependencies`, and embeds the original statements whole in `runDetails.byproducts`, so they remain verifiable against the per-platform indexes they describe. Any other artifact attached to a single-platform index fails the merge, because it cannot follow the image. Signatures are not carried: sign the merged image after publication.
+
+`--report FILE` writes `{schemaVersion: 1, command: "merge-layouts", status, root, refName, platforms[], identity, attachments[], layout?, publication?}`: `platforms[]` records each platform, its manifest and the input it came from, and `identity` the labels the inputs agree on. The per-platform build reports are not combined; keep them with the layouts.
+
+See [building in CI](CI.md#one-job-per-platform) for a GitHub Actions matrix.
+
 ## Apply
 
 ```sh

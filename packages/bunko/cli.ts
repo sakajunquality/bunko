@@ -50,6 +50,7 @@ import { VERSION, type BuildOptions } from "./config.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { pushLayout } from "./push-layout.ts";
+import { mergeLayouts } from "./merge-layouts.ts";
 import { pruneLocal, pruneRegistry } from "./prune.ts";
 import { applyDocuments } from "./apply.ts";
 import { packDependencies } from "./external-deps.ts";
@@ -66,6 +67,7 @@ Usage:
   bunko resolve -f <file|directory|-> --repo <registry/prefix>
   bunko apply -f <file|directory|-> --repo <registry/prefix> [--kube-dry-run server]
   bunko push-layout <directory> --repo <exact-repository> [--tag <tag>]
+  bunko merge-layouts <directory> <directory>... [--oci-layout <dir>] [--repo <exact-repository> [--tag <tag>]]
   bunko cache-info [--cache-dir <directory>]
   bunko prune [--cache-dir <directory> | --cache-repo <repository>] [--execute]
   bunko pack-deps <prepared-directory> --lockfile <bun.lock> --oci-layout <directory>
@@ -444,6 +446,10 @@ export async function main(argv: string[]): Promise<number> {
       if (positionals.length !== 2 || !values.repo) throw new Error("push-layout requires a layout directory and an exact --repo");
       const result = await pushLayout(path, values.repo, values.tag, registry, values.report, tagConflict);
       process.stdout.write(`${result.reference}\n`); return 0;
+    }
+    if (command === "merge-layouts") {
+      const result = await mergeLayouts({ inputs: positionals.slice(1), output: values["oci-layout"], repo: values.repo, tags: values.tag, registry, report: values.report, tagConflict });
+      process.stdout.write(`${result.publication ? result.publication.reference : result.root.digest}\n`); return 0;
     }
     if (values["keep-current"] && command !== "prune") throw new Error("--keep-current requires prune");
     if (command === "cache-info") {
