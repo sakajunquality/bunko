@@ -6,6 +6,8 @@
 
 This change adds no persisted format and leaves the cache identity of builds without `build.packageFiles` unchanged.
 
+`build.aot` compiles the bundled JavaScript with an empty `tsconfig.json` instead of the project's. Bun's ahead-of-time compiler type-checks with the nearest `tsconfig.json`, and a project whose `compilerOptions.types` names a development package such as `bun-types` can fail there with TS2688, because the build tree installs production dependencies only. A failed AOT compile now quotes the compiler's first error and mentions the host libc requirement only when the output is about libc; it used to end every failure with that requirement.
+
 # v0.13.0
 
 `build.alias` maps an exact module specifier to a project file that the bundler loads in its place, in bundle and compile mode. It lets an application stub a native addon or a development-only package that production never reaches, without a separate pre-bundling step. The mapping is recorded in the report's `buildParameters.alias` and is part of the application cache key. The compile-mode native addon error now mentions it. Native packages often load their platform binary through a computed `require()`, which Bun's bundler rejects before that check runs; when the failing file belongs to a package that ships a `.node` file or lists a platform-suffixed optional dependency, the `Bun build failed` error now names the package and gives the same advice (`build.alias`, or `bunko.external` in bundle mode).
